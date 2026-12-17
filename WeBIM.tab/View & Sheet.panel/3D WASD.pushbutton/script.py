@@ -22,7 +22,7 @@ clr.AddReference("PresentationCore")
 clr.AddReference("PresentationFramework")
 clr.AddReference("WindowsBase")
 
-from System import Action, TimeSpan
+from System import TimeSpan
 from System.Windows import Application, Visibility
 from System.Windows.Input import Key, Keyboard
 from System.Windows.Media import SolidColorBrush, Color
@@ -32,8 +32,8 @@ from pyrevit import revit, DB, UI, forms
 
 FEET_TO_METERS = 0.3048
 METERS_TO_FEET = 1.0 / FEET_TO_METERS
-TICK_MS = 50                 # 20 Hz polling while keys are held
-MIN_FRAME_COOLDOWN = 0.03    # Breathing room (s) after Revit finishes a frame
+TICK_MS = 50                 # 20 Hz polling
+MIN_FRAME_COOLDOWN = 0.08    # Breathing room (s) after Revit commits a frame
 
 # Brushes for HUD feedback
 BRUSH_KEY_IDLE = SolidColorBrush(Color.FromRgb(45, 55, 72))       # #2D3748
@@ -97,7 +97,7 @@ HOOKPROC_TYPE = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_size
 _USER32 = ctypes.windll.user32
 _KERNEL32 = ctypes.windll.kernel32
 
-_USER32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC_TYPE, ctypes.c_void_p, wintypes.DWORD]
+_USER32.SetWindowsHookExW.argtypes = [c_int if False else ctypes.c_int, HOOKPROC_TYPE, ctypes.c_void_p, wintypes.DWORD]
 _USER32.SetWindowsHookExW.restype = ctypes.c_void_p
 _USER32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t]
 _USER32.CallNextHookEx.restype = ctypes.c_ssize_t
@@ -140,14 +140,14 @@ class NavState(object):
     """Holds coalesced input state between the WPF timer and Revit ExternalEvent."""
     def __init__(self):
         self.busy = False
-        self.pending_command = None  # "move" | "reset_horizon" | "to_perspective" | "refresh_info"
+        self.pending_command = None  # "move" | "reset_horizon" | "to_perspective"
         self.f_input = 0.0
         self.r_input = 0.0
         self.u_input = 0.0
         self.yaw_input = 0.0
         self.pitch_input = 0.0
         self.speed_mult = 1.0
-        self.move_speed_mps = 2.5
+        self.move_speed_mps = 5.0
         self.rot_speed_dps = 55.0
         self.walk_mode = True
         self.last_move_time = 0.0
@@ -159,6 +159,8 @@ HUD_WINDOW = None
 HOOK_HANDLE = None
 HOOK_CALLBACK_REF = None
 HOOK_PRESSED_TAGS = set()
+HOOK_TOGGLE_REQUESTED = False
+HOOK_RESET_REQUESTED = False
 CAPTURE_ENABLED = True
 
 
@@ -169,8 +171,7 @@ def _safe_normalize(vec, fallback=None):
     return vec / length
 
 
-def _compute_new_orientation(view, state, dt_sec):
-    """Computes the next ViewOrientation3D from current orientation and NavState."""
+def _get_basis_vectors(view, walk_mode):
     orient = view.GetOrientation()
     eye = orient.EyePosition
     fwd = _safe_normalize(orient.ForwardDirection, DB.XYZ.BasisY)
@@ -181,7 +182,6 @@ def _compute_new_orientation(view, state, dt_sec):
     if right is None:
         right = _safe_normalize(fwd.CrossProduct(DB.XYZ.BasisY), DB.XYZ.BasisX)
 
-    # Horizontal forward vector for Walk mode
     horiz_fwd = _safe_normalize(DB.XYZ(fwd.X, fwd.Y, 0.0))
     if horiz_fwd is None:
         sign = 1.0 if fwd.Z < 0 else -1.0
@@ -189,24 +189,28 @@ def _compute_new_orientation(view, state, dt_sec):
 
     horiz_right = _safe_normalize(horiz_fwd.CrossProduct(world_z), DB.XYZ.BasisX)
 
-    if state.walk_mode:
-        move_fwd = horiz_fwd
-        move_right = horiz_right
-    else:
-        move_fwd = fwd
-        move_right = right
+    if walk_mode:
+        return eye, fwd, up, right, horiz_fwd, horiz_right
+    return eye, fwd, up, right, fwd, right
 
-    step_ft = state.move_speed_mps * state.speed_mult * dt_sec * METERS_TO_FEET
 
-    delta = DB.XYZ.Zero
-    if view.IsPerspective and abs(state.f_input) > 1e-6:
-        delta = delta + move_fwd * (state.f_input * step_ft)
-    if abs(state.r_input) > 1e-6:
-        delta = delta + move_right * (state.r_input * step_ft)
-    if abs(state.u_input) > 1e-6:
-        delta = delta + world_z * (state.u_input * step_ft)
+def _compute_new_orientation(view, state, dt_sec, move_eye=True):
+    """Computes the next ViewOrientation3D from current orientation and NavState."""
+    eye, fwd, up, right, move_fwd, move_right = _get_basis_vectors(view, state.walk_mode)
+    world_z = DB.XYZ.BasisZ
 
-    new_eye = eye + delta
+    new_eye = eye
+    if move_eye:
+        step_ft = state.move_speed_mps * state.speed_mult * dt_sec * METERS_TO_FEET
+        delta = DB.XYZ.Zero
+        if abs(state.f_input) > 1e-6:
+            delta = delta + move_fwd * (state.f_input * step_ft)
+        if abs(state.r_input) > 1e-6:
+            delta = delta + move_right * (state.r_input * step_ft)
+        if abs(state.u_input) > 1e-6:
+            delta = delta + world_z * (state.u_input * step_ft)
+        new_eye = eye + delta
+
     new_fwd = fwd
     new_up = up
 
@@ -227,7 +231,6 @@ def _compute_new_orientation(view, state, dt_sec):
             new_fwd = cand_fwd
             new_up = _safe_normalize(right.CrossProduct(new_fwd), new_up)
 
-    # Re-orthogonalize to satisfy Revit's strict perpendicularity check
     ortho_right = _safe_normalize(new_fwd.CrossProduct(new_up), right)
     new_up = _safe_normalize(ortho_right.CrossProduct(new_fwd), world_z)
     new_fwd = _safe_normalize(new_fwd, DB.XYZ.BasisY)
@@ -243,6 +246,34 @@ def _get_active_uiview(active_uidoc, view_id):
     except Exception:
         pass
     return None
+
+
+def _pan_and_zoom_orthographic(uiview, view, state, dt_sec):
+    """Pans (A/D/Q/E) and zooms (W/S) an Orthographic 3D view without a Transaction."""
+    if uiview is None:
+        return
+    # Zoom with W / S
+    if abs(state.f_input) > 1e-6:
+        zoom_factor = 1.0 + (0.08 * state.f_input * state.speed_mult)
+        zoom_factor = max(0.75, min(1.35, zoom_factor))
+        uiview.Zoom(zoom_factor)
+
+    # Pan with A / D (horizontal) and Q / E (vertical)
+    if abs(state.r_input) > 1e-6 or abs(state.u_input) > 1e-6:
+        corners = uiview.GetZoomCorners()
+        if corners and len(corners) >= 2:
+            p1 = corners[0]
+            p2 = corners[1]
+            span = p1.DistanceTo(p2)
+            # Scale pan step proportionally to current zoom span or speed slider
+            step_ft = max(span * 0.035, state.move_speed_mps * METERS_TO_FEET * dt_sec) * state.speed_mult
+            _, _, up, right, _, _ = _get_basis_vectors(view, walk_mode=False)
+            delta = DB.XYZ.Zero
+            if abs(state.r_input) > 1e-6:
+                delta = delta + right * (state.r_input * step_ft)
+            if abs(state.u_input) > 1e-6:
+                delta = delta + up * (state.u_input * step_ft)
+            uiview.ZoomAndCenterRectangle(p1 + delta, p2 + delta)
 
 
 class NavExternalHandler(UI.IExternalEventHandler):
@@ -265,10 +296,6 @@ class NavExternalHandler(UI.IExternalEventHandler):
 
             if not isinstance(view, DB.View3D) or view.IsTemplate:
                 self._notify_hud(None, u"View hiện tại không phải View 3D. Hãy mở 1 View 3D.")
-                return
-
-            if cmd == "refresh_info":
-                self._notify_hud(view, None)
                 return
 
             if view.IsLocked:
@@ -308,30 +335,32 @@ class NavExternalHandler(UI.IExternalEventHandler):
             if cmd == "move":
                 now = time.time()
                 if NAV_STATE.last_move_time > 0.0:
-                    dt_sec = max(0.02, min(0.25, now - NAV_STATE.last_move_time))
+                    dt_sec = max(0.03, min(0.25, now - NAV_STATE.last_move_time))
                 else:
                     dt_sec = TICK_MS / 1000.0
                 NAV_STATE.last_move_time = now
 
-                did_zoom = False
-                if not view.IsPerspective and abs(NAV_STATE.f_input) > 1e-6:
+                if not view.IsPerspective:
+                    # Orthographic: pan/zoom via UIView (no Transaction, instant!)
                     uiview = _get_active_uiview(active_uidoc, view.Id)
-                    if uiview is not None:
-                        zoom_factor = 1.0 + (0.06 * NAV_STATE.f_input * NAV_STATE.speed_mult)
-                        zoom_factor = max(0.75, min(1.30, zoom_factor))
-                        uiview.Zoom(zoom_factor)
-                        did_zoom = True
+                    _pan_and_zoom_orthographic(uiview, view, NAV_STATE, dt_sec)
 
-                has_orient_change = (
-                    (view.IsPerspective and abs(NAV_STATE.f_input) > 1e-6)
-                    or abs(NAV_STATE.r_input) > 1e-6
-                    or abs(NAV_STATE.u_input) > 1e-6
-                    or abs(NAV_STATE.yaw_input) > 1e-6
-                    or abs(NAV_STATE.pitch_input) > 1e-6
-                )
-
-                if has_orient_change:
-                    new_orient = _compute_new_orientation(view, NAV_STATE, dt_sec)
+                    # Only rotate if Arrow keys are pressed
+                    if abs(NAV_STATE.yaw_input) > 1e-6 or abs(NAV_STATE.pitch_input) > 1e-6:
+                        new_orient = _compute_new_orientation(view, NAV_STATE, dt_sec, move_eye=False)
+                        t = DB.Transaction(doc, "WeBIM 3D: Orbit")
+                        try:
+                            t.Start()
+                            view.SetOrientation(new_orient)
+                            t.Commit()
+                        except Exception as ex:
+                            if t.HasStarted():
+                                t.RollBack()
+                            self._notify_hud(view, u"Lỗi xoay 3D: {}".format(str(ex)))
+                            return
+                else:
+                    # Perspective: move EyePosition + rotate via ViewOrientation3D
+                    new_orient = _compute_new_orientation(view, NAV_STATE, dt_sec, move_eye=True)
                     t = DB.Transaction(doc, "WeBIM 3D: WASD Navigate")
                     try:
                         t.Start()
@@ -342,8 +371,6 @@ class NavExternalHandler(UI.IExternalEventHandler):
                             t.RollBack()
                         self._notify_hud(view, u"Lỗi di chuyển 3D: {}".format(str(ex)))
                         return
-                elif did_zoom:
-                    active_uidoc.RefreshActiveView()
 
                 self._notify_hud(view, None)
 
@@ -402,33 +429,27 @@ def _install_keyboard_hook():
             if nCode >= 0 and HUD_WINDOW is not None and _is_revit_foreground():
                 kb = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
                 vk = kb.vkCode
-                is_down = wParam in (WM_KEYDOWN, WM_SYSKEYDOWN)
-                is_up = wParam in (WM_KEYUP, WM_SYSKEYUP)
+                is_down = (wParam == WM_KEYDOWN or wParam == WM_SYSKEYDOWN)
+                is_up = (wParam == WM_KEYUP or wParam == WM_SYSKEYUP)
 
                 if vk == VK_F8 and is_down:
-                    HUD_WINDOW.Dispatcher.BeginInvoke(Action(HUD_WINDOW.toggle_capture))
+                    global HOOK_TOGGLE_REQUESTED
+                    HOOK_TOGGLE_REQUESTED = True
                     return 1
 
                 if CAPTURE_ENABLED:
                     if vk == VK_R and is_down:
-                        if not NAV_STATE.busy:
-                            NAV_STATE.pending_command = "reset_horizon"
-                            NAV_STATE.busy = True
-                            NAV_EVENT.Raise()
+                        global HOOK_RESET_REQUESTED
+                        HOOK_RESET_REQUESTED = True
                         return 1
 
                     tag = VK_TO_TAG.get(vk)
                     if tag is not None:
                         if is_down:
-                            was_empty = not bool(HOOK_PRESSED_TAGS)
                             HOOK_PRESSED_TAGS.add(tag)
-                            if was_empty:
-                                HUD_WINDOW.Dispatcher.BeginInvoke(Action(HUD_WINDOW.ensure_nav_started))
                             return 1
                         elif is_up:
                             HOOK_PRESSED_TAGS.discard(tag)
-                            if not HOOK_PRESSED_TAGS:
-                                HUD_WINDOW.Dispatcher.BeginInvoke(Action(HUD_WINDOW.stop_if_idle))
                             return 1
         except Exception:
             pass
@@ -483,13 +504,13 @@ class WasdHudWindow(forms.WPFWindow):
                 "error": u"View 3D đang bị khóa (Locked)." if initial_view.IsLocked else None,
             })
 
-        # Event-driven timer: only runs while navigation keys or pad buttons are held
+        self.hook_active = _install_keyboard_hook()
+        self._refresh_capture_ui()
+
         self.timer = DispatcherTimer()
         self.timer.Interval = TimeSpan.FromMilliseconds(TICK_MS)
         self.timer.Tick += self.on_timer_tick
-
-        self.hook_active = _install_keyboard_hook()
-        self._refresh_capture_ui()
+        self.timer.Start()
 
     def _refresh_capture_ui(self):
         if CAPTURE_ENABLED:
@@ -514,28 +535,9 @@ class WasdHudWindow(forms.WPFWindow):
         CAPTURE_ENABLED = not CAPTURE_ENABLED
         if not CAPTURE_ENABLED:
             HOOK_PRESSED_TAGS.clear()
-            self._stop_nav_loop()
-        self._refresh_capture_ui()
-
-    def ensure_nav_started(self):
-        if not self.timer.IsEnabled:
-            self._start_nav_loop()
-            self.on_timer_tick(None, None)
-
-    def stop_if_idle(self):
-        if not self._collect_active_tags():
-            self._stop_nav_loop()
-
-    def _start_nav_loop(self):
-        if not self.timer.IsEnabled:
             NAV_STATE.last_move_time = 0.0
-            self.timer.Start()
-
-    def _stop_nav_loop(self):
-        if self.timer.IsEnabled:
-            self.timer.Stop()
-        NAV_STATE.last_move_time = 0.0
-        self._highlight_keys(set())
+            self._highlight_keys(set())
+        self._refresh_capture_ui()
 
     def on_toggle_capture_click(self, sender, args):
         self.toggle_capture()
@@ -558,16 +560,17 @@ class WasdHudWindow(forms.WPFWindow):
             return
         if args.Key in NAV_KEYS and CAPTURE_ENABLED:
             args.Handled = True
-            self.ensure_nav_started()
 
     def on_preview_key_up(self, sender, args):
         if args.Key in NAV_KEYS:
             args.Handled = True
-            self.stop_if_idle()
 
     def on_window_closing(self, sender, args):
         global HUD_WINDOW
-        self._stop_nav_loop()
+        try:
+            self.timer.Stop()
+        except Exception:
+            pass
         _uninstall_keyboard_hook()
         if HUD_WINDOW is self:
             HUD_WINDOW = None
@@ -581,12 +584,17 @@ class WasdHudWindow(forms.WPFWindow):
                 NAV_EVENT.Raise()
             return
         self.pad_active_tag = tag
-        self._start_nav_loop()
-        self.on_timer_tick(None, None)
+        try:
+            sender.CaptureMouse()
+        except Exception:
+            pass
 
     def on_pad_up(self, sender, args):
         self.pad_active_tag = None
-        self.stop_if_idle()
+        try:
+            sender.ReleaseMouseCapture()
+        except Exception:
+            pass
 
     def on_mode_changed(self, sender, args):
         NAV_STATE.walk_mode = bool(self.rad_walk.IsChecked)
@@ -662,12 +670,30 @@ class WasdHudWindow(forms.WPFWindow):
         return active_tags
 
     def on_timer_tick(self, sender, args):
-        active_tags = self._collect_active_tags()
-        if not active_tags:
-            self._stop_nav_loop()
+        global HOOK_TOGGLE_REQUESTED, HOOK_RESET_REQUESTED
+        if HOOK_TOGGLE_REQUESTED:
+            HOOK_TOGGLE_REQUESTED = False
+            self.toggle_capture()
+        if HOOK_RESET_REQUESTED:
+            HOOK_RESET_REQUESTED = False
+            if not NAV_STATE.busy:
+                NAV_STATE.pending_command = "reset_horizon"
+                NAV_STATE.busy = True
+                NAV_EVENT.Raise()
             return
 
+        if not HOOK_PRESSED_TAGS and not self.pad_active_tag and not self.IsActive:
+            if self._last_active_tags:
+                self._highlight_keys(set())
+            NAV_STATE.last_move_time = 0.0
+            return
+
+        active_tags = self._collect_active_tags()
         self._highlight_keys(active_tags)
+
+        if not active_tags:
+            NAV_STATE.last_move_time = 0.0
+            return
 
         if NAV_STATE.busy:
             return
@@ -723,7 +749,7 @@ class WasdHudWindow(forms.WPFWindow):
                 self.btn_to_perspective.Visibility = Visibility.Collapsed
                 self.pnl_notice.Visibility = Visibility.Visible
             elif not is_persp:
-                self.lbl_notice.Text = u"Đang ở Orthographic (W/S để Zoom). Nên chuyển sang Perspective để đi xuyên 3D."
+                self.lbl_notice.Text = u"Đang ở Orthographic (W/S Zoom, A/D/Q/E Pan). Nên chuyển Perspective để đi xuyên 3D."
                 self.btn_to_perspective.Visibility = Visibility.Visible
                 self.pnl_notice.Visibility = Visibility.Visible
             else:

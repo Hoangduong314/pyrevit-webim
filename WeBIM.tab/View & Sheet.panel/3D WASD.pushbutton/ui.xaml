@@ -231,10 +231,10 @@
                         <ColumnDefinition Width="58"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="Tốc độ đi:" FontSize="11.5" Foreground="#CBD5E0" VerticalAlignment="Center"/>
-                    <Slider x:Name="sld_move_speed" Grid.Column="1" Minimum="0.2" Maximum="15.0" Value="2.5"
-                            TickFrequency="0.1" IsSnapToTickEnabled="True" Focusable="False"
+                    <Slider x:Name="sld_move_speed" Grid.Column="1" Minimum="0.5" Maximum="30.0" Value="5.0"
+                            TickFrequency="0.5" IsSnapToTickEnabled="True" Focusable="False"
                             VerticalAlignment="Center" ValueChanged="on_speed_changed"/>
-                    <TextBlock x:Name="lbl_move_speed" Grid.Column="2" Text="2.5 m/s"
+                    <TextBlock x:Name="lbl_move_speed" Grid.Column="2" Text="5.0 m/s"
                                FontSize="11.5" FontWeight="SemiBold" Foreground="#90CDF4"
                                HorizontalAlignment="Right" VerticalAlignment="Center"/>
                 </Grid>
