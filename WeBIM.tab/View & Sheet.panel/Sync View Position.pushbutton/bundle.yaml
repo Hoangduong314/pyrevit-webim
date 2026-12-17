@@ -1,0 +1,7 @@
+title: "Sync View\nPosition"
+tooltip: >-
+  Đồng bộ vị trí của các View (Viewport) trên Sheet theo 1 View chuẩn được chọn.
+  Hỗ trợ chọn hàng loạt View hoặc Sheet từ Project Browser hoặc trực tiếp trên Sheet,
+  đồng bộ theo gốc tọa độ Model (trùng khít hệ trục) hoặc theo tâm khung nhìn (Box Center),
+  kèm tùy chọn đồng bộ vị trí tên View (View Title).
+author: WeBIM

@@ -1,0 +1,5 @@
+title: "Rotate\nUV"
+tooltip: >-
+  Pick một Planar Face trong 3D hoặc view 2D, duplicate Material và Appearance
+  Asset, xoay UV/texture của bản sao rồi Paint vật liệu mới lên riêng mặt đó.
+author: WeBIM

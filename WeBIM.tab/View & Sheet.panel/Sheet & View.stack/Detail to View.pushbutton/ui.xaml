@@ -1,0 +1,60 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Đồng bộ Detail Number sang Title on Sheet" 
+        Height="550" Width="800"
+        WindowStartupLocation="CenterScreen" 
+        Background="#F8F9FA">
+    
+    <StackPanel Margin="20">
+        <TextBlock Text="ĐỒNG BỘ DETAIL NUMBER SANG TITLE ON SHEET" FontSize="18" FontWeight="Bold" Foreground="#1A202C" Margin="0,0,0,5"/>
+        <TextBlock Text="Cấu hình tiền tố và hậu tố để xem trước kết quả trực tiếp trước khi áp dụng." FontSize="12" Foreground="#718096" Margin="0,0,0,20"/>
+
+        <Border Background="#EDF2F7" CornerRadius="6" Padding="15" Margin="0,0,0,20">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="20"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Tiền tố (Prefix)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6" Foreground="#4A5568"/>
+                    <TextBox x:Name="txt_prefix" Text="DET-" Height="32" VerticalContentAlignment="Center" Padding="8,0" BorderBrush="#CBD5E0" BorderThickness="1" Background="White" TextChanged="on_settings_changed"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Hậu tố (Suffix)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6" Foreground="#4A5568"/>
+                    <TextBox x:Name="txt_suffix" Text="" Height="32" VerticalContentAlignment="Center" Padding="8,0" BorderBrush="#CBD5E0" BorderThickness="1" Background="White" TextChanged="on_settings_changed"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <ListView x:Name="lst_views" Height="280" BorderBrush="#E2E8F0" BorderThickness="1" Background="White" Margin="0,0,0,20">
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn Header="Sheet" Width="90" DisplayMemberBinding="{Binding SheetNumber}"/>
+                    <GridViewColumn Header="Detail" Width="70" DisplayMemberBinding="{Binding DetailNumber}"/>
+                    <GridViewColumn Header="Title hiện tại (Before)" Width="280" DisplayMemberBinding="{Binding OriginalName}"/>
+                    <GridViewColumn Header="Title mới (After)" Width="310" DisplayMemberBinding="{Binding NewName}"/>
+                </GridView>
+            </ListView.View>
+        </ListView>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" VerticalAlignment="Center" Orientation="Horizontal">
+                <TextBlock Text="Tổng số View:" FontSize="13" Foreground="#718096"/>
+                <TextBlock x:Name="lbl_count" Text="0" FontSize="13" FontWeight="Bold" Margin="5,0,0,0" Foreground="#2D3748"/>
+            </StackPanel>
+
+            <Button x:Name="btn_cancel" Grid.Column="1" Content="Hủy bỏ" Width="100" Height="36" Cursor="Hand" Click="cancel_click" Background="#E2E8F0" Foreground="#4A5568" BorderThickness="0"/>
+            <Button x:Name="btn_sync" Grid.Column="3" Content="Đồng bộ" Width="120" Height="36" Cursor="Hand" Click="sync_click" FontWeight="Bold" Foreground="White" Background="#3182CE" BorderThickness="0"/>
+        </Grid>
+    </StackPanel>
+</Window>

@@ -1,0 +1,35 @@
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+
+# Git internals (nested repos / worktrees)
+.git/
+.worktrees/
+
+# Environment / credentials
+.env
+.env.*
+*.pem
+*.pfx
+*.p12
+id_rsa*
+id_ed25519*
+
+# Logs
+*.log
+logs/
+
+# IDE / OS
+.idea/
+.vs/
+.vscode/
+Thumbs.db
+Desktop.ini
+
+# pyRevit runtime cache
+pyRevitCache/

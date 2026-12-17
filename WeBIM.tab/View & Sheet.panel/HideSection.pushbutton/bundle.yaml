@@ -1,0 +1,6 @@
+title: "Hide\nSection"
+tooltip: >-
+  Tìm và ẩn các ký hiệu mặt cắt (Section) bị trùng vị trí trong View hiện hành
+  (hoặc các View/Viewport đang chọn). Hỗ trợ tạo nhanh View Filter (Category: Sections)
+  để ẩn Section lọc theo View Template của View hoặc View Template hiện tại.
+author: WeBIM

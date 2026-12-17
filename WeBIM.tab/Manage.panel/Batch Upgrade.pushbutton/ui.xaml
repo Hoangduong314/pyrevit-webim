@@ -1,0 +1,139 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Batch Upgrade Revit Files - WeBIM"
+        Height="720" Width="1080"
+        MinHeight="540" MinWidth="850"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterScreen">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header / Banner -->
+        <Border Grid.Row="0" Background="#F0F4F8" CornerRadius="4" Padding="12,10" Margin="0,0,0,10">
+            <DockPanel LastChildFill="True">
+                <Border DockPanel.Dock="Right" Background="#1E88E5" CornerRadius="3" Padding="10,4" VerticalAlignment="Center">
+                    <TextBlock x:Name="txt_revit_ver" Text="Revit: Đang đọc..." Foreground="White" FontWeight="Bold" FontSize="13"/>
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock FontSize="15" FontWeight="Bold" Foreground="#1565C0"
+                               Text="NÂNG CẤP PHIÊN BẢN FILE REVIT HÀNG LOẠT (BATCH UPGRADE)"/>
+                    <TextBlock FontSize="12" Foreground="#555555" Margin="0,2,0,0"
+                               Text="Mở ngầm file Revit (.rvt, .rfa, .rte), tự động nâng cấp lên phiên bản Revit đang chạy, Audit sửa lỗi và lưu lại."/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Actions Toolbar -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button Content="Thêm file..." Click="add_files" Padding="14,4" Margin="0,0,6,0"
+                    ToolTip="Chọn từng file hoặc nhiều file .rvt, .rfa, .rte"/>
+            <Button Content="Thêm cả thư mục..." Click="add_folder" Padding="14,4" Margin="0,0,6,0"
+                    ToolTip="Quét toàn bộ file Revit trong thư mục (tự động bỏ qua file backup .0001, .0002...)"/>
+            <CheckBox x:Name="scan_subfolders" Content="Gồm thư mục con" IsChecked="True"
+                      VerticalAlignment="Center" Margin="0,0,14,0"/>
+            <Separator Style="{StaticResource {x:Static ToolBar.SeparatorStyleKey}}" Margin="4,0,8,0"/>
+            <Button Content="Bỏ dòng đang chọn" Click="remove_selected" Padding="12,4" Margin="0,0,6,0"/>
+            <Button Content="Xóa hết danh sách" Click="clear_all" Padding="12,4"/>
+        </StackPanel>
+
+        <!-- DataGrid of files -->
+        <DataGrid x:Name="grid" Grid.Row="2"
+                  AutoGenerateColumns="False"
+                  CanUserAddRows="False"
+                  CanUserDeleteRows="False"
+                  IsReadOnly="True"
+                  SelectionMode="Extended"
+                  SelectionUnit="FullRow"
+                  HeadersVisibility="Column"
+                  GridLinesVisibility="All"
+                  AlternatingRowBackground="#FFF8F9FA"
+                  RowHeight="25">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Tên file" Binding="{Binding name}" Width="240"/>
+                <DataGridTextColumn Header="Loại" Binding="{Binding ext}" Width="60"/>
+                <DataGridTextColumn Header="Bản gốc" Binding="{Binding version}" Width="85"/>
+                <DataGridTextColumn Header="Trạng thái" Binding="{Binding status_text}" Width="160"/>
+                <DataGridTextColumn Header="Workshared" Binding="{Binding workshared}" Width="85"/>
+                <DataGridTextColumn Header="Dung lượng" Binding="{Binding size_str}" Width="85"/>
+                <DataGridTextColumn Header="Thư mục chứa file" Binding="{Binding folder}" Width="*"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <!-- Output Options -->
+        <GroupBox Grid.Row="3" Header="Nơi lưu file sau khi nâng cấp" Margin="0,10,0,0" Padding="8">
+            <StackPanel>
+                <RadioButton x:Name="out_overwrite" Content="Ghi đè trực tiếp lên file gốc (Khuyến nghị để đồng bộ thư mục hiện tại)"
+                             GroupName="output_mode"
+                             IsChecked="True" Margin="0,0,0,6" Checked="output_mode_changed"/>
+                <DockPanel Margin="0,0,0,4">
+                    <RadioButton x:Name="out_custom" Content="Lưu sang thư mục mới:" VerticalAlignment="Center"
+                                 GroupName="output_mode"
+                                 Width="140" Checked="output_mode_changed"/>
+                    <Button DockPanel.Dock="Right" Content="Chọn..." Click="pick_output"
+                            Padding="12,3" Margin="6,0,0,0"/>
+                    <TextBox x:Name="out_path" VerticalAlignment="Center" Padding="4,3"/>
+                </DockPanel>
+                <CheckBox x:Name="keep_subfolders" Content="Giữ nguyên cấu trúc cây thư mục con khi lưu sang thư mục mới"
+                          IsChecked="True" Margin="24,2,0,0"/>
+            </StackPanel>
+        </GroupBox>
+
+        <!-- Upgrade & Save Settings -->
+        <GroupBox Grid.Row="4" Header="Thiết lập nâng cấp &amp; lưu" Margin="0,8,0,0" Padding="8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                    <CheckBox x:Name="opt_audit" Content="Audit khi mở file (Kiểm tra và sửa lỗi model - Khuyến nghị Autodesk)"
+                              IsChecked="True" Margin="0,0,0,5"
+                              ToolTip="Rất nên bật khi nâng cấp qua các phiên bản Revit khác nhau để loại bỏ phần tử lỗi."/>
+                    <CheckBox x:Name="opt_compact" Content="Compact file khi lưu (Nén tối ưu dung lượng file)"
+                              IsChecked="True" Margin="0,0,0,5"
+                              ToolTip="Thu gọn cơ sở dữ liệu file Revit, giảm dung lượng lưu trữ đáng kể."/>
+                    <CheckBox x:Name="opt_delete_backups" Content="Tự động xóa file backup .000x vừa sinh ra sau khi lưu"
+                              IsChecked="True" Margin="0,0,0,5"
+                              ToolTip="Giúp thư mục luôn gọn gàng, không bị sinh ra hàng loạt file backup Project.0001.rvt."/>
+                </StackPanel>
+                <StackPanel Grid.Column="1">
+                    <CheckBox x:Name="opt_skip_same" Content="Bỏ qua file đã ở phiên bản hiện tại (Tiết kiệm thời gian)"
+                              IsChecked="True" Margin="0,0,0,5"
+                              ToolTip="Nếu file đã đúng phiên bản Revit đang mở, tool sẽ bỏ qua không cần mở lại."/>
+                    <CheckBox x:Name="opt_auto_answer" Content="Tự động đóng/trả lời hộp thoại Revit &amp; bỏ qua Warnings"
+                              IsChecked="True" Margin="0,0,0,5"
+                              ToolTip="Tự động bấm OK/Close các thông báo nâng cấp, cảnh báo link thiếu... để không làm kẹt tiến trình."/>
+                    <DockPanel Margin="0,0,0,5">
+                        <TextBlock Text="File Workshared:" Width="110" VerticalAlignment="Center"/>
+                        <CheckBox x:Name="opt_workshared_central" Content="Lưu thành Central Model mới (Giữ nguyên Workset)"
+                                  IsChecked="True" VerticalAlignment="Center"
+                                  ToolTip="Mở dạng Detach and Preserve Worksets, sau đó lưu thành Central mới ở phiên bản mới."/>
+                    </DockPanel>
+                    <DockPanel>
+                        <TextBlock Text="Số bản backup tối đa:" Width="135" VerticalAlignment="Center"/>
+                        <TextBox x:Name="txt_max_backups" Text="1" Width="45" HorizontalAlignment="Left" Padding="3,1"
+                                 ToolTip="Số lượng file .000x tối đa Revit cho phép lưu lại (mặc định nên để 1)."/>
+                    </DockPanel>
+                </StackPanel>
+            </Grid>
+        </GroupBox>
+
+        <!-- Bottom Status & Run -->
+        <DockPanel Grid.Row="5" Margin="0,10,0,0">
+            <TextBlock x:Name="status" VerticalAlignment="Center" Foreground="#FF555555" Text="0 file trong danh sách"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Bắt đầu nâng cấp" Click="run_upgrade" Padding="20,6" Margin="0,0,8,0"
+                        FontWeight="Bold" Background="#FF4CAF50" Foreground="White" BorderThickness="0"
+                        Cursor="Hand"/>
+                <Button Content="Đóng" Click="close_window" Padding="18,6"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

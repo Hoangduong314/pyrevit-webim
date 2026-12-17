@@ -1,0 +1,262 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Đồng bộ vị trí View trên Sheet (Sync View Position)"
+        Height="720" Width="1020"
+        MinHeight="620" MinWidth="860"
+        WindowStartupLocation="CenterScreen"
+        Background="#F8F9FA">
+
+    <Grid Margin="18">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- HEADER -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+            <TextBlock Text="ĐỒNG BỘ VỊ TRÍ CÁC VIEW TRÊN SHEET"
+                       FontSize="18" FontWeight="Bold" Foreground="#1A202C"/>
+            <TextBlock Text="Chọn 1 View chuẩn (Reference View) và tick chọn hàng loạt các View đích từ Project Browser hoặc trên Sheet để đồng bộ vị trí."
+                       FontSize="12" Foreground="#718096" Margin="0,3,0,0"/>
+        </StackPanel>
+
+        <!-- SECTION 1: REFERENCE VIEW -->
+        <Border Grid.Row="1" Background="#EDF2F7" CornerRadius="6" Padding="14,10" Margin="0,0,0,12" BorderBrush="#CBD5E0" BorderThickness="1">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Text="1. Chọn View chuẩn (Reference View trên Sheet):"
+                           FontSize="13" FontWeight="Bold" Foreground="#2D3748" Margin="0,0,0,6"/>
+
+                <Grid Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="220"/>
+                        <ColumnDefinition Width="8"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="10"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <TextBox x:Name="txt_ref_search" Grid.Column="0" Height="30"
+                             VerticalContentAlignment="Center" Padding="6,0"
+                             BorderBrush="#CBD5E0" BorderThickness="1" Background="White"
+                             ToolTip="Gõ để lọc nhanh danh sách View chuẩn bên cạnh"
+                             TextChanged="on_ref_search_changed"/>
+
+                    <ComboBox x:Name="cmb_ref_view" Grid.Column="2" Height="30"
+                              VerticalContentAlignment="Center"
+                              DisplayMemberPath="FullLabel"
+                              SelectionChanged="on_ref_view_changed"/>
+
+                    <Button x:Name="btn_pick_ref" Grid.Column="4"
+                            Content="Pick trên Sheet..."
+                            Width="130" Height="30" Cursor="Hand"
+                            Background="#3182CE" Foreground="White" FontWeight="SemiBold"
+                            BorderThickness="0" Click="pick_ref_click"
+                            ToolTip="Click chọn trực tiếp 1 Viewport trên Sheet đang mở làm chuẩn"/>
+                </Grid>
+
+                <TextBlock x:Name="lbl_ref_info" Grid.Row="2"
+                           Text="Tọa độ tâm: --"
+                           FontSize="11.5" Foreground="#4A5568" Margin="0,6,0,0"/>
+            </Grid>
+        </Border>
+
+        <!-- SECTION 2: ALIGNMENT OPTIONS -->
+        <Border Grid.Row="2" Background="White" CornerRadius="6" Padding="14,10" Margin="0,0,0,12" BorderBrush="#E2E8F0" BorderThickness="1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.15*"/>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="0.9*"/>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="1.15*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Col 0: Alignment Mode -->
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="2. Quy tắc đồng bộ vị trí:" FontSize="12.5" FontWeight="Bold" Foreground="#2D3748" Margin="0,0,0,6"/>
+                    <RadioButton x:Name="rb_mode_model"
+                                 Content="Theo gốc tọa độ Model / Hệ trục (Trùng khít lưới trục)"
+                                 IsChecked="True" Margin="0,0,0,5" Foreground="#2D3748"
+                                 ToolTip="Đặt cùng 1 tọa độ mô hình/hệ trục vào đúng cùng 1 vị trí trên Sheet (bất kể Crop Box rộng hẹp khác nhau). Với Drafting/Legend sẽ tự dùng Tâm khung nhìn."/>
+                    <RadioButton x:Name="rb_mode_center"
+                                 Content="Theo tâm khung nhìn trên Sheet (Viewport Box Center)"
+                                 Margin="0,0,0,2" Foreground="#2D3748"
+                                 ToolTip="Đặt tâm khung bao Viewport (Box Center) vào đúng vị trí tâm của View chuẩn trên Sheet."/>
+                </StackPanel>
+
+                <!-- Col 2: Axis Options -->
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="3. Phương đồng bộ (Trục):" FontSize="12.5" FontWeight="Bold" Foreground="#2D3748" Margin="0,0,0,6"/>
+                    <RadioButton x:Name="rb_axis_xy"
+                                 Content="Cả X và Y (Đúng vị trí trên Sheet)"
+                                 IsChecked="True" Margin="0,0,0,4" Foreground="#2D3748"/>
+                    <RadioButton x:Name="rb_axis_x"
+                                 Content="Chỉ trục X (Giữ nguyên cao độ Y)"
+                                 Margin="0,0,0,4" Foreground="#2D3748"/>
+                    <RadioButton x:Name="rb_axis_y"
+                                 Content="Chỉ trục Y (Giữ nguyên hoành độ X)"
+                                 Margin="0,0,0,2" Foreground="#2D3748"/>
+                </StackPanel>
+
+                <!-- Col 4: View Title Options -->
+                <StackPanel Grid.Column="4">
+                    <TextBlock Text="4. Đồng bộ Tên View (View Title / Label):" FontSize="12.5" FontWeight="Bold" Foreground="#2D3748" Margin="0,0,0,6"/>
+                    <CheckBox x:Name="chk_sync_title"
+                              Content="Đồng bộ vị trí nhãn tên View (View Title)"
+                              IsChecked="True" Margin="0,0,0,5" Foreground="#2D3748"
+                              Checked="on_title_opt_changed" Unchecked="on_title_opt_changed"/>
+                    <ComboBox x:Name="cmb_title_mode" Height="25" Margin="18,0,0,5" SelectedIndex="0">
+                        <ComboBoxItem Content="Cùng vị trí tuyệt đối trên Sheet với View chuẩn"/>
+                        <ComboBoxItem Content="Cùng khoảng cách tương đối (Offset) từ góc View"/>
+                    </ComboBox>
+                    <CheckBox x:Name="chk_sync_title_line"
+                              Content="Đồng bộ chiều dài gạch chân (Label Line Length)"
+                              IsChecked="True" Margin="18,0,0,0" Foreground="#2D3748"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- SECTION 3: TARGET VIEWS LIST -->
+        <Grid Grid.Row="3" Margin="0,0,0,12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0" Text="5. Danh sách các View đích cần đồng bộ (Giữ Shift/Ctrl để bôi đen hàng loạt, nhấn phím Space hoặc nút bên dưới để Tick):"
+                       FontSize="12.5" FontWeight="Bold" Foreground="#2D3748" Margin="0,0,0,6"/>
+
+            <!-- Filter & Batch Action Bar -->
+            <Grid Grid.Row="1" Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="240"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="6"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="6"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBox x:Name="txt_target_filter" Grid.Column="0" Height="28"
+                         VerticalContentAlignment="Center" Padding="6,0"
+                         BorderBrush="#CBD5E0" BorderThickness="1" Background="White"
+                         ToolTip="Tìm theo số Sheet, tên Sheet, tên View, loại View..."
+                         TextChanged="on_target_filter_changed"/>
+
+                <CheckBox x:Name="chk_same_type" Grid.Column="2"
+                          Content="Chỉ hiện cùng loại View"
+                          VerticalAlignment="Center" Foreground="#2D3748"
+                          Checked="on_target_filter_changed" Unchecked="on_target_filter_changed"/>
+
+                <CheckBox x:Name="chk_only_preselected" Grid.Column="4"
+                          Content="Chỉ hiện View đã chọn trước"
+                          VerticalAlignment="Center" Foreground="#2D3748"
+                          Checked="on_target_filter_changed" Unchecked="on_target_filter_changed"/>
+
+                <Button x:Name="btn_check_highlighted" Grid.Column="6"
+                        Content="Tick dòng bôi đen" Padding="10,0" Height="28" Cursor="Hand"
+                        Background="#EDF2F7" Foreground="#2D3748" BorderBrush="#CBD5E0" BorderThickness="1"
+                        Click="check_highlighted_click"
+                        ToolTip="Tick chọn tất cả các dòng đang được bôi đen (Shift/Ctrl + Click)"/>
+
+                <Button x:Name="btn_select_all" Grid.Column="8"
+                        Content="Chọn tất cả" Padding="10,0" Height="28" Cursor="Hand"
+                        Background="#EDF2F7" Foreground="#2D3748" BorderBrush="#CBD5E0" BorderThickness="1"
+                        Click="select_all_click"/>
+
+                <Button x:Name="btn_select_none" Grid.Column="10"
+                        Content="Bỏ chọn hết" Padding="10,0" Height="28" Cursor="Hand"
+                        Background="#EDF2F7" Foreground="#2D3748" BorderBrush="#CBD5E0" BorderThickness="1"
+                        Click="select_none_click"/>
+            </Grid>
+
+            <!-- DataGrid -->
+            <DataGrid x:Name="dg_targets" Grid.Row="2"
+                      AutoGenerateColumns="False"
+                      CanUserAddRows="False"
+                      CanUserDeleteRows="False"
+                      SelectionMode="Extended"
+                      SelectionUnit="FullRow"
+                      AlternatingRowBackground="#F7FAFC"
+                      GridLinesVisibility="Horizontal"
+                      HorizontalGridLinesBrush="#E2E8F0"
+                      BorderBrush="#CBD5E0" BorderThickness="1"
+                      Background="White"
+                      RowHeaderWidth="0"
+                      PreviewKeyDown="dg_targets_preview_keydown">
+                <DataGrid.Columns>
+                    <DataGridCheckBoxColumn Header="Chọn"
+                                            Binding="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                            Width="55"/>
+                    <DataGridTextColumn Header="Số Sheet"
+                                        Binding="{Binding SheetNumber}"
+                                        IsReadOnly="True" Width="90"/>
+                    <DataGridTextColumn Header="Tên Sheet"
+                                        Binding="{Binding SheetName}"
+                                        IsReadOnly="True" Width="180"/>
+                    <DataGridTextColumn Header="Detail"
+                                        Binding="{Binding DetailNumber}"
+                                        IsReadOnly="True" Width="60"/>
+                    <DataGridTextColumn Header="Tên View"
+                                        Binding="{Binding ViewName}"
+                                        IsReadOnly="True" Width="*"/>
+                    <DataGridTextColumn Header="Loại View"
+                                        Binding="{Binding ViewTypeName}"
+                                        IsReadOnly="True" Width="115"/>
+                    <DataGridTextColumn Header="Tỷ lệ"
+                                        Binding="{Binding ScaleDisplay}"
+                                        IsReadOnly="True" Width="70"/>
+                    <DataGridTextColumn Header="Tâm trên Sheet (mm)"
+                                        Binding="{Binding CenterMmDisplay}"
+                                        IsReadOnly="True" Width="135"/>
+                    <DataGridTextColumn Header="Trạng thái"
+                                        Binding="{Binding NoteDisplay}"
+                                        IsReadOnly="True" Width="110"/>
+                </DataGrid.Columns>
+            </DataGrid>
+        </Grid>
+
+        <!-- FOOTER -->
+        <Grid Grid.Row="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="lbl_status"
+                           Text="Đã chọn: 0 View đích"
+                           FontSize="13" FontWeight="SemiBold" Foreground="#2D3748"/>
+                <TextBlock Text="  |  Mẹo: Có thể chọn trước hàng loạt View hoặc Sheet ở Project Browser trước khi chạy lệnh."
+                           FontSize="12" Foreground="#718096" VerticalAlignment="Center"/>
+            </StackPanel>
+
+            <Button x:Name="btn_cancel" Grid.Column="1"
+                    Content="Hủy bỏ" Width="100" Height="36" Cursor="Hand"
+                    Background="#E2E8F0" Foreground="#4A5568" BorderThickness="0"
+                    Click="cancel_click"/>
+
+            <Button x:Name="btn_sync" Grid.Column="3"
+                    Content="Đồng bộ vị trí" Width="140" Height="36" Cursor="Hand"
+                    Background="#3182CE" Foreground="White" FontWeight="Bold" BorderThickness="0"
+                    Click="sync_click"/>
+        </Grid>
+    </Grid>
+</Window>

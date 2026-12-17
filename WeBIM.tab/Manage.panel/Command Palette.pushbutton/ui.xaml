@@ -1,0 +1,283 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Revit Command Palette"
+        Width="580" Height="430"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        Background="#141721"
+        WindowStartupLocation="Manual"
+        ShowInTaskbar="False"
+        Topmost="True"
+        ResizeMode="NoResize">
+
+    <Window.Resources>
+        <!-- Flat Minimalist ScrollBar -->
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="4"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Track x:Name="PART_Track" IsDirectionReversed="true">
+                            <Track.Thumb>
+                                <Thumb>
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Border Background="#475569" CornerRadius="1"/>
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                        </Track>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- ListBoxItem Style: Sleek accent highlight with glowing left edge -->
+        <Style TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="8,4.5"/>
+            <Setter Property="Margin" Value="1,1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd"
+                                Background="Transparent"
+                                BorderBrush="Transparent"
+                                BorderThickness="3,0,0,0"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1A2130"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1E3A8A"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#3B82F6"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <!-- Main Flat Container -->
+    <Border BorderBrush="#2E384D" BorderThickness="1">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="24"/>  <!-- Row 0: Top Status / Hints Bar -->
+                <RowDefinition Height="*"/>   <!-- Row 1: Chat-style Suggestions List (xổ lên trên) -->
+                <RowDefinition Height="28"/>  <!-- Row 2: Category Filter Tabs -->
+                <RowDefinition Height="46"/>  <!-- Row 3: Search Box Bar Ở DƯỚI CÙNG -->
+            </Grid.RowDefinitions>
+
+            <!-- Row 0: Top Header / Hints -->
+            <Border Grid.Row="0" Background="#0D1017" BorderBrush="#1F2635" BorderThickness="0,0,0,1" Padding="10,0">
+                <Grid VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Kết quả đếm -->
+                    <TextBlock Grid.Column="0"
+                               x:Name="TxtCount"
+                               Text="0 kết quả"
+                               Foreground="#526077"
+                               FontSize="10"
+                               VerticalAlignment="Center"/>
+
+                    <!-- Hướng dẫn phím tắt -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <TextBlock Text="↑ ↓" Foreground="#60A5FA" FontWeight="Bold" FontSize="10"/>
+                        <TextBlock Text=" Chọn" Foreground="#78859B" FontSize="10" Margin="3,0,10,0"/>
+
+                        <TextBlock Text="↵ Enter" Foreground="#60A5FA" FontWeight="Bold" FontSize="10"/>
+                        <TextBlock Text=" Mở / Chạy" Foreground="#78859B" FontSize="10" Margin="3,0,10,0"/>
+
+                        <TextBlock Text="Tab" Foreground="#60A5FA" FontWeight="Bold" FontSize="10"/>
+                        <TextBlock Text=" Đổi Tab" Foreground="#78859B" FontSize="10" Margin="3,0,10,0"/>
+
+                        <TextBlock Text="Esc" Foreground="#60A5FA" FontWeight="Bold" FontSize="10"/>
+                        <TextBlock Text=" Đóng" Foreground="#78859B" FontSize="10"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Row 1: Chat-style Results List (Neo sát đáy, mở rộng lên trên) -->
+            <ListBox Grid.Row="1"
+                     x:Name="ResultsList"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     Margin="2,2,2,2"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     SelectionMode="Single">
+                <!-- StackPanel Bottom: Neo các item sát dưới cùng -->
+                <ListBox.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel VerticalAlignment="Bottom"/>
+                    </ItemsPanelTemplate>
+                </ListBox.ItemsPanel>
+
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Grid VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions>
+                                <!-- Cột 1: Badge Phân Loại (Tool / View / Sheet) -->
+                                <ColumnDefinition Width="Auto"/>
+                                <!-- Cột 2: Tên chính + Đường dẫn Ribbon (Paths) -->
+                                <ColumnDefinition Width="*"/>
+                                <!-- Cột 3: Phím tắt (Shortcuts) + Thông tin phụ -->
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Badge Cột 1 -->
+                            <Border Grid.Column="0"
+                                    Background="{Binding BadgeBg}"
+                                    Padding="4,1.5"
+                                    VerticalAlignment="Center"
+                                    Margin="0,0,8,0">
+                                <TextBlock Text="{Binding CategoryLabel}"
+                                           FontSize="10"
+                                           FontWeight="SemiBold"
+                                           Foreground="{Binding BadgeFg}"/>
+                            </Border>
+
+                            <!-- Cột 2: Tên đối tượng (dòng 1) + Đường dẫn Ribbon / Browser Path (dòng 2) -->
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,1,6,1">
+                                <TextBlock x:Name="TxtName"
+                                           Text="{Binding Name}"
+                                           FontSize="12.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="#F1F5F9"
+                                           TextTrimming="CharacterEllipsis"/>
+
+                                <!-- Đường dẫn Ribbon / Browser Path -->
+                                <TextBlock x:Name="TxtPath"
+                                           Text="{Binding PathDisplay}"
+                                           FontSize="10"
+                                           Foreground="#94A3B8"
+                                           TextTrimming="CharacterEllipsis"
+                                           Margin="0,1.5,0,0"
+                                           Visibility="{Binding PathVisibility}"/>
+                            </StackPanel>
+
+                            <!-- Cột 3: Phím tắt (Shortcut badge) & SubCategory -->
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <!-- Badge Phím tắt (VD: WA, DR, KS) -->
+                                <Border x:Name="BdShortcut"
+                                        Background="#1E293B"
+                                        BorderBrush="#334155"
+                                        BorderThickness="1"
+                                        Padding="4,1"
+                                        Margin="0,0,6,0"
+                                        VerticalAlignment="Center"
+                                        Visibility="{Binding ShortcutVisibility}">
+                                    <TextBlock x:Name="TxtShortcut"
+                                               Text="{Binding Shortcut}"
+                                               FontSize="10"
+                                               FontWeight="Bold"
+                                               Foreground="#F59E0B"/>
+                                </Border>
+
+                                <!-- SubCategory / Tình trạng -->
+                                <TextBlock x:Name="TxtSub"
+                                           Text="{Binding SubCategory}"
+                                           FontSize="10"
+                                           Foreground="#526077"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,4,0"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <DataTemplate.Triggers>
+                            <!-- Highlight tương phản cao khi dòng được chọn -->
+                            <DataTrigger Binding="{Binding RelativeSource={RelativeSource Mode=FindAncestor, AncestorType=ListBoxItem}, Path=IsSelected}" Value="True">
+                                <Setter TargetName="TxtName" Property="Foreground" Value="#FFFFFF"/>
+                                <Setter TargetName="TxtPath" Property="Foreground" Value="#7DD3FC"/>
+                                <Setter TargetName="TxtPath" Property="FontWeight" Value="SemiBold"/>
+                                <Setter TargetName="TxtSub" Property="Foreground" Value="#CBD5E1"/>
+                                <Setter TargetName="BdShortcut" Property="Background" Value="#0F172A"/>
+                                <Setter TargetName="BdShortcut" Property="BorderBrush" Value="#60A5FA"/>
+                                <Setter TargetName="TxtShortcut" Property="Foreground" Value="#FCD34D"/>
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <!-- Row 2: Category Filter Tabs Bar (Nằm ngay trên thanh gõ) -->
+            <Border Grid.Row="2" Background="#0F121A" BorderBrush="#1F2635" BorderThickness="0,1,0,1" Padding="8,0">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border x:Name="TabAll" Background="#2563EB" Padding="7,1.5" Margin="0,0,4,0" Cursor="Hand" Tag="ALL">
+                        <TextBlock Text="Tất cả" FontSize="11" Foreground="#FFFFFF" FontWeight="SemiBold"/>
+                    </Border>
+                    <Border x:Name="TabTools" Background="#161C26" Padding="7,1.5" Margin="0,0,4,0" Cursor="Hand" Tag="TOOL">
+                        <TextBlock Text="⚡ Lệnh Revit" FontSize="11" Foreground="#94A3B8"/>
+                    </Border>
+                    <Border x:Name="TabViews" Background="#161C26" Padding="7,1.5" Margin="0,0,4,0" Cursor="Hand" Tag="VIEW">
+                        <TextBlock Text="👁 Views" FontSize="11" Foreground="#94A3B8"/>
+                    </Border>
+                    <Border x:Name="TabSheets" Background="#161C26" Padding="7,1.5" Cursor="Hand" Tag="SHEET">
+                        <TextBlock Text="📄 Bản vẽ (Sheet)" FontSize="11" Foreground="#94A3B8"/>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- Row 3: Search Box Bar Ở DƯỚI CÙNG (Giao diện Chat style) -->
+            <Border Grid.Row="3" Background="#141721" Padding="10,0">
+                <Grid VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Prompt / Search Icon -->
+                    <Path Grid.Column="0"
+                          Data="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"
+                          Fill="#60A5FA"
+                          Width="15" Height="15"
+                          Stretch="Uniform"
+                          VerticalAlignment="Center"
+                          Margin="2,0,8,0"/>
+
+                    <!-- Search TextBox & Watermark Placeholder -->
+                    <Grid Grid.Column="1">
+                        <TextBlock x:Name="Placeholder"
+                                   Text="Nhập lệnh, View hoặc Bản vẽ... (VD: wall, tuong, tang 1, a101)"
+                                   Foreground="#526077"
+                                   FontSize="13"
+                                   VerticalAlignment="Center"
+                                   Margin="2,0,0,0"
+                                   IsHitTestVisible="False"/>
+                        <TextBox x:Name="SearchBox"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Foreground="#F1F5F9"
+                                 FontSize="13.5"
+                                 FontWeight="SemiBold"
+                                 CaretBrush="#60A5FA"
+                                 VerticalContentAlignment="Center"
+                                 Margin="2,0,0,0"/>
+                    </Grid>
+
+                    <!-- Esc pill -->
+                    <Border Grid.Column="2"
+                            Background="#1A2130"
+                            BorderBrush="#2E384D"
+                            BorderThickness="1"
+                            Padding="5,1"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="ESC" Foreground="#8592A6" FontSize="9.5" FontWeight="Bold"/>
+                    </Border>
+                </Grid>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

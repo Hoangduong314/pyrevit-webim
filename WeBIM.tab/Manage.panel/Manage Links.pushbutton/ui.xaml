@@ -1,0 +1,135 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Quản lý file Link" Height="600" Width="1120"
+        WindowStartupLocation="CenterScreen" Closing="window_Closing">
+
+    <Grid Margin="15">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Thanh lọc / tìm kiếm -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock Text="Tìm kiếm:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <CheckBox x:Name="chk_all" DockPanel.Dock="Right" Content="Chọn tất cả"
+                      VerticalAlignment="Center" Margin="10,0,0,0"
+                      Checked="chk_all_Changed" Unchecked="chk_all_Changed"/>
+            <CheckBox x:Name="chk_push" DockPanel.Dock="Right" Content="Chọn ngược sang Revit"
+                      VerticalAlignment="Center" Margin="15,0,0,0" IsChecked="True"
+                      ToolTip="Bôi chọn dòng trong bảng thì các instance của link đó được chọn luôn trong Revit"/>
+            <CheckBox x:Name="chk_sync" DockPanel.Dock="Right" Content="Đồng bộ với lựa chọn trong Revit"
+                      VerticalAlignment="Center" Margin="15,0,0,0" IsChecked="True"
+                      ToolTip="Chọn link ngoài Revit thì các dòng tương ứng trong bảng tự được tick"/>
+            <Button x:Name="btn_refresh" DockPanel.Dock="Right" Content="Làm mới" Width="90" Height="24"
+                    Margin="10,0,0,0" Click="btn_refresh_Click"/>
+            <Button x:Name="btn_sync" DockPanel.Dock="Right" Content="Chọn theo Revit" Width="120" Height="24"
+                    Margin="10,0,0,0" Click="btn_sync_Click"
+                    ToolTip="Lấy ngay các link đang chọn trong Revit (dùng khi đồng bộ tự động không chạy)"/>
+            <TextBox x:Name="txt_search" Height="24" VerticalContentAlignment="Center"
+                     TextChanged="txt_search_TextChanged"/>
+        </DockPanel>
+
+        <ListView x:Name="link_listview" Grid.Row="1" Margin="0,0,0,12" BorderBrush="#FFCCCCCC"
+                  SelectionMode="Extended" PreviewKeyDown="link_listview_PreviewKeyDown"
+                  SelectionChanged="link_listview_SelectionChanged"
+                  ToolTip="Mẹo: chọn nhiều dòng (giữ Shift/Ctrl) rồi bấm phím Space hoặc tick 1 ô bất kỳ để tick cả loạt">
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem">
+                    <Setter Property="SnapsToDevicePixels" Value="True"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="ListViewItem">
+                                <Border x:Name="row_border" Background="{TemplateBinding Background}"
+                                        BorderBrush="Transparent" BorderThickness="0,0,0,1" Padding="0,3">
+                                    <GridViewRowPresenter Content="{TemplateBinding Content}"
+                                        Columns="{Binding RelativeSource={RelativeSource AncestorType=ListView}, Path=View.Columns}"/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="row_border" Property="Background" Value="#FFE8F2FB"/>
+                                    </Trigger>
+                                    <!-- Bôi sáng đậm, giữ nguyên kể cả khi cửa sổ mất focus -->
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter TargetName="row_border" Property="Background" Value="#FF0078D7"/>
+                                        <Setter TargetName="row_border" Property="BorderBrush" Value="#FF005A9E"/>
+                                        <Setter Property="Foreground" Value="White"/>
+                                        <Setter Property="FontWeight" Value="Bold"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.GroupStyle>
+                <GroupStyle>
+                    <GroupStyle.HeaderTemplate>
+                        <DataTemplate>
+                            <Border Background="#FFEDEDED" BorderBrush="#FFD0D0D0" BorderThickness="0,0,0,1"
+                                    Padding="8,5" Margin="0,4,0,2">
+                                <TextBlock FontWeight="Bold" Foreground="#FF333333">
+                                    <Run Text="{Binding Name, Mode=OneWay}"/><Run Text="  -  "/><Run Text="{Binding ItemCount, Mode=OneWay}"/><Run Text=" file"/>
+                                </TextBlock>
+                            </Border>
+                        </DataTemplate>
+                    </GroupStyle.HeaderTemplate>
+                </GroupStyle>
+            </ListView.GroupStyle>
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn Width="36">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" HorizontalAlignment="Center"
+                                          Click="chk_row_Click"/>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn Header="Loại" DisplayMemberBinding="{Binding Kind}" Width="70"/>
+                    <GridViewColumn Header="Tên File" DisplayMemberBinding="{Binding FileName}" Width="260"/>
+                    <GridViewColumn Header="Trạng thái" DisplayMemberBinding="{Binding Status}" Width="110"/>
+                    <GridViewColumn Header="Số instance" DisplayMemberBinding="{Binding InstanceCount}" Width="80"/>
+                    <GridViewColumn Header="Đường dẫn" DisplayMemberBinding="{Binding FilePath}" Width="420"/>
+                </GridView>
+            </ListView.View>
+        </ListView>
+
+        <!-- Dòng trạng thái riêng -->
+        <Border Grid.Row="2" Background="#FFF5F5F5" BorderBrush="#FFE0E0E0" BorderThickness="0,1,0,1"
+                Padding="8,5" Margin="0,0,0,10">
+            <StackPanel>
+                <TextBlock x:Name="lbl_info" Foreground="#FF666666" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="lbl_warning" Foreground="#FFC00000" FontWeight="Bold" Margin="0,3,0,0"
+                           TextWrapping="Wrap" Visibility="Collapsed"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Dòng nút thao tác riêng -->
+        <DockPanel Grid.Row="3">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="btn_add" Content="Link file mới" Width="120" Height="32" Margin="6,0,0,0"
+                        Click="btn_add_Click"
+                        ToolTip="Chọn nhiều file Revit/CAD để link hàng loạt kèm tùy chọn positioning, đơn vị..."/>
+                <Button x:Name="btn_unload" Content="Unload" Width="90" Height="32" Margin="6,0,0,0"
+                        Click="btn_unload_Click"/>
+                <Button x:Name="btn_reload" Content="Reload" Width="90" Height="32" Margin="6,0,0,0"
+                        Click="btn_reload_Click"
+                        ToolTip="Nạp lại link: link đang Unloaded thì Load về, link đang Loaded thì đọc lại bản mới nhất từ ổ đĩa"/>
+                <Button x:Name="btn_zoom" Content="Zoom tới" Width="100" Height="32" Margin="6,0,0,0"
+                        Click="btn_zoom_Click"
+                        ToolTip="Chọn và zoom tới các instance của link đang bôi chọn (hoặc đang tick) trong view hiện tại"/>
+                <Button x:Name="btn_folder" Content="Mở thư mục" Width="110" Height="32" Margin="6,0,0,0"
+                        Click="btn_folder_Click"/>
+                <Button x:Name="btn_relink" Content="Kiểm tra &amp; Relink" Width="140" Height="32" Margin="6,0,0,0"
+                        Click="btn_relink_Click"
+                        ToolTip="Reload các link đã chọn, tự phát hiện link lỗi đường dẫn rồi hỏi có relink hàng loạt không"/>
+                <Button x:Name="btn_open" Content="Mở file gốc" Width="130" Height="32" Margin="12,0,0,0"
+                        Click="btn_open_Click"
+                        Background="#FF0078D7" Foreground="White" FontWeight="Bold" BorderThickness="0"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

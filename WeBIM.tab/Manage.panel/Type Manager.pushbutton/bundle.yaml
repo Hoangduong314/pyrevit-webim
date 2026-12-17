@@ -1,0 +1,7 @@
+title: "Type\nManager"
+tooltip: >-
+  Quản lý Type của một Category: mỗi hàng là một Type (kèm số đối tượng đang
+  dùng), các cột là parameter của Type, thêm/bớt cột tuỳ ý và sửa trực tiếp
+  trên bảng. Có Merge: gộp các Type được tick vào một Type đích (đổi Type của
+  toàn bộ đối tượng rồi xoá các Type đã gộp), nhân bản và purge Type chưa dùng.
+author: WeBIM

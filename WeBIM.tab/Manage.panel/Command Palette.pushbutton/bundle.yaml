@@ -1,0 +1,5 @@
+title: "Command\nPalette"
+tooltip: >-
+  Mở thanh tìm kiếm và thực thi nhanh toàn bộ lệnh Revit (Spotlight / VS Code style).
+  Tìm kiếm thông minh không dấu, điều hướng bằng phím mũi tên và bấm Enter để chạy ngay.
+author: WeBIM

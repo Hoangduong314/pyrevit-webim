@@ -1,0 +1,7 @@
+title: Text Style Manager
+tooltip: >-
+  Quản lý toàn bộ Text Style (TextNoteType) trong dự án: liệt kê kèm số lượng
+  text đang dùng, tạo mới, nhân bản, xoá, purge, gộp (merge) style A vào B và
+  chỉnh sửa trực tiếp font, cỡ chữ, hệ số rộng, B/I/U, màu, nền, viền, tab,
+  mũi tên leader ngay trên bảng.
+author: WeBIM

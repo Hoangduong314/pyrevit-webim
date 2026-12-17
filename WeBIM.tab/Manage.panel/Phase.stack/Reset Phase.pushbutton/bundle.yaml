@@ -1,0 +1,10 @@
+title: Reset Phase
+tooltip: >-
+  Khôi phục bảng Phase Filters (Manage -> Phases -> Phase Filters) của các file
+  Revit được chọn về bộ 6 filter chuẩn mặc định của Revit (Show All, Show Complete,
+  Show Demo + New, Show New, Show Previous + Demo, Show Previous + New).
+  Có 2 tùy chọn: Xóa hết Phase Filter thừa (chuyển các View đang dùng về Show All)
+  hoặc Giữ lại các Phase Filter thừa không trùng tên mặc định.
+  Hỗ trợ cả project đang mở và chọn nhiều file RVT trên ổ đĩa (có tạo bản sao lưu .bak).
+author: WeBIM
+context: zero-doc

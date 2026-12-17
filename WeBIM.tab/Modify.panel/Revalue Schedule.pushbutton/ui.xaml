@@ -1,0 +1,50 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Batch Edit Text" Width="420" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen" ResizeMode="NoResize">
+    <StackPanel Margin="15">
+
+        <TextBlock Text="Chon tham bien can sua:" FontWeight="Bold" Margin="0,0,0,5"/>
+        <ComboBox Name="cmb_params" Height="25" Margin="0,0,0,15"/>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0">
+                <TextBlock Text="Them tien to (Prefix):" Margin="0,0,0,5"/>
+                <TextBox Name="txt_prefix" Height="25"/>
+            </StackPanel>
+
+            <StackPanel Grid.Column="2">
+                <TextBlock Text="Them hau to (Suffix):" Margin="0,0,0,5"/>
+                <TextBox Name="txt_suffix" Height="25"/>
+            </StackPanel>
+        </Grid>
+
+        <Grid Margin="0,15,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0">
+                <TextBlock Text="Gia tri can thay the:" Margin="0,0,0,5"/>
+                <TextBox Name="txt_find" Height="25"/>
+            </StackPanel>
+
+            <StackPanel Grid.Column="2">
+                <TextBlock Text="Gia tri sau khi thay the:" Margin="0,0,0,5"/>
+                <TextBox Name="txt_replace" Height="25"/>
+            </StackPanel>
+        </Grid>
+
+        <Separator Margin="0,15,0,15"/>
+
+        <Button Name="btn_ok" Content="THUC THI" Height="35" FontWeight="Bold"/>
+    </StackPanel>
+</Window>

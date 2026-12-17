@@ -1,0 +1,86 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Type Manager - WeBIM" Height="720" Width="1300"
+        WindowStartupLocation="CenterScreen" ShowInTaskbar="False">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Margin" Value="3"/>
+            <Setter Property="MinWidth" Value="80"/>
+        </Style>
+        <Style TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="5,0,3,0"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="3"/>
+            <Setter Property="Padding" Value="3,2"/>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="3"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="8,0,3,0"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Hàng 1: Category, tìm kiếm, lọc -->
+        <Border Grid.Row="0" Background="#F5F7FA" BorderBrush="#D1D5DB" BorderThickness="1"
+                CornerRadius="4" Padding="6" Margin="0,0,0,6">
+            <WrapPanel Orientation="Horizontal">
+                <TextBlock Text="Category:"/>
+                <ComboBox x:Name="cbCategory" Width="280" SelectionChanged="cbCategory_SelectionChanged"/>
+                <TextBlock Text="Tìm:"/>
+                <TextBox x:Name="tbSearch" Width="180" TextChanged="tbSearch_TextChanged"/>
+                <CheckBox x:Name="chkUnused" Content="Chỉ Type chưa dùng"
+                          Checked="chkUnused_Changed" Unchecked="chkUnused_Changed"/>
+                <Button x:Name="btnColumns" Content="Cột parameter..." Click="btnColumns_Click"/>
+                <Button x:Name="btnRefresh" Content="Tải lại" Click="btnRefresh_Click"/>
+            </WrapPanel>
+        </Border>
+
+        <!-- Hàng 2: lệnh -->
+        <Border Grid.Row="1" Background="#F5F7FA" BorderBrush="#D1D5DB" BorderThickness="1"
+                CornerRadius="4" Padding="6" Margin="0,0,0,6">
+            <WrapPanel Orientation="Horizontal">
+                <Button x:Name="btnCheckAll" Content="Chọn tất cả" Click="btnCheckAll_Click"/>
+                <Button x:Name="btnUncheckAll" Content="Bỏ chọn" Click="btnUncheckAll_Click"/>
+                <Button x:Name="btnTickSel" Content="Tick dòng đang chọn" Click="btnTickSel_Click"
+                        ToolTip="Shift/Ctrl+click chọn nhiều dòng rồi bấm (hoặc nhấn Space)"/>
+                <Button x:Name="btnUntickSel" Content="Bỏ tick dòng chọn" Click="btnUntickSel_Click"/>
+                <Separator Margin="8,0" Width="1"/>
+                <Button x:Name="btnMerge" Content="Merge vào Type..." FontWeight="Bold"
+                        Background="#FFE9B8" Click="btnMerge_Click"/>
+                <Button x:Name="btnDuplicate" Content="Nhân bản" Click="btnDuplicate_Click"/>
+                <Button x:Name="btnPurge" Content="Purge chưa dùng" Click="btnPurge_Click"/>
+                <Separator Margin="8,0" Width="1"/>
+                <Button x:Name="btnApply" Content="ÁP DỤNG sửa bảng" FontWeight="Bold"
+                        Background="#C8E6C9" Click="btnApply_Click"/>
+            </WrapPanel>
+        </Border>
+
+        <!-- Bảng Type: cột sinh bằng code -->
+        <DataGrid x:Name="dgTypes" Grid.Row="2" AutoGenerateColumns="False"
+                  CanUserAddRows="False" CanUserDeleteRows="False"
+                  CanUserReorderColumns="True" CanUserSortColumns="True"
+                  SelectionMode="Extended" SelectionUnit="FullRow" GridLinesVisibility="All"
+                  PreviewKeyDown="dgTypes_PreviewKeyDown"
+                  AlternatingRowBackground="#FAFAFA" HeadersVisibility="All"/>
+
+        <DockPanel Grid.Row="3" Margin="0,6,0,0">
+            <Button x:Name="btnClose" DockPanel.Dock="Right" Content="Đóng" Click="btnClose_Click"/>
+            <TextBlock x:Name="tbStatus" Text="" TextWrapping="Wrap"/>
+        </DockPanel>
+    </Grid>
+</Window>

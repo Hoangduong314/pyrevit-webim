@@ -1,0 +1,167 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Batch &amp; Excel Tools"
+        Width="540" Height="680"
+        WindowStartupLocation="CenterOwner"
+        Background="#F8FAFC"
+        FontFamily="Segoe UI"
+        FontSize="12">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock x:Name="txt_batch_target_info" Grid.Row="0" Text="Áp dụng cho: 0 vật liệu" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,8"/>
+
+        <TabControl Grid.Row="1" Background="White" BorderBrush="#E2E8F0" Padding="10">
+            <!-- Rename & Identity & Excel -->
+            <TabItem Header="Đổi tên &amp; Excel/CSV">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="4">
+                        <Border BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Đổi tên hàng loạt" FontWeight="Bold" Margin="0,0,0,8"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="95"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Prefix:" VerticalAlignment="Center" Margin="0,0,0,6"/>
+                                    <TextBox x:Name="txt_prefix" Grid.Row="0" Grid.Column="1" Height="26" Padding="4,2" Margin="0,0,0,6"/>
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Suffix:" VerticalAlignment="Center" Margin="0,0,0,6"/>
+                                    <TextBox x:Name="txt_suffix" Grid.Row="1" Grid.Column="1" Height="26" Padding="4,2" Margin="0,0,0,6"/>
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Tìm (Find):" VerticalAlignment="Center" Margin="0,0,0,6"/>
+                                    <TextBox x:Name="txt_find" Grid.Row="2" Grid.Column="1" Height="26" Padding="4,2" Margin="0,0,0,6"/>
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Thay bằng:" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="txt_replace" Grid.Row="3" Grid.Column="1" Height="26" Padding="4,2"/>
+                                </Grid>
+                                <Button x:Name="btn_apply_rename" Content="Áp dụng đổi tên" Height="30" Background="#2563EB" Foreground="White" BorderThickness="0" FontWeight="SemiBold" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Gán nhanh Identity (chỉ ghi ô có nhập)" FontWeight="Bold" Margin="0,0,0,8"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="95"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="Manufacturer:" VerticalAlignment="Center" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="txt_id_manufacturer" Grid.Row="0" Grid.Column="1" Height="25" Padding="4,2" Margin="0,0,0,5"/>
+                                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Model:" VerticalAlignment="Center" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="txt_id_model" Grid.Row="1" Grid.Column="1" Height="25" Padding="4,2" Margin="0,0,0,5"/>
+                                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Keynote:" VerticalAlignment="Center" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="txt_id_keynote" Grid.Row="2" Grid.Column="1" Height="25" Padding="4,2" Margin="0,0,0,5"/>
+                                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Mark:" VerticalAlignment="Center" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="txt_id_mark" Grid.Row="3" Grid.Column="1" Height="25" Padding="4,2" Margin="0,0,0,5"/>
+                                    <TextBlock Grid.Row="4" Grid.Column="0" Text="Description:" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="txt_id_description" Grid.Row="4" Grid.Column="1" Height="25" Padding="4,2"/>
+                                </Grid>
+                                <Button x:Name="btn_apply_identity" Content="Gán Identity hàng loạt" Height="30" Background="#2563EB" Foreground="White" BorderThickness="0" FontWeight="SemiBold" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10">
+                            <StackPanel>
+                                <TextBlock Text="Đồng bộ Excel / CSV (1-Click)" FontWeight="Bold" Margin="0,0,0,4"/>
+                                <TextBlock Text="Cột: Name, Manufacturer, Model, Keynote, Mark, Description" Foreground="#64748B" FontSize="11" Margin="0,0,0,8"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="8"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="btn_export_csv" Grid.Column="0" Content="Xuất CSV mẫu" Height="30"/>
+                                    <Button x:Name="btn_import_table" Grid.Column="2" Content="Nhập Excel / CSV" Height="30" Background="#0D9488" Foreground="White" BorderThickness="0" FontWeight="SemiBold"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- Graphics & Hatch -->
+            <TabItem Header="Đồng bộ Màu &amp; Hatch">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="4">
+                        <Border BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBlock Text="Đồng bộ Graphics &amp; Appearance" FontWeight="Bold" Margin="0,0,0,4"/>
+                                <TextBlock Text="Tính màu RGB trung bình từ Texture (hoặc màu/Tint) ở tab Appearance và gán sang Shading Color." TextWrapping="Wrap" Foreground="#64748B" FontSize="11" Margin="0,0,0,8"/>
+                                <CheckBox x:Name="chk_disable_use_render" Content="Tắt 'Use Render Appearance' để giữ đúng màu vừa tính" IsChecked="True" Margin="0,0,0,8"/>
+                                <Button x:Name="btn_sync_shading" Content="Đồng bộ màu hàng loạt" Height="30" Background="#0D9488" Foreground="White" BorderThickness="0" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10">
+                            <StackPanel>
+                                <TextBlock Text="Gán Hatch Pattern hàng loạt" FontWeight="Bold" Margin="0,0,0,8"/>
+
+                                <CheckBox x:Name="chk_surf_fg" Content="Surface Foreground Pattern &amp; Màu" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <Grid Margin="18,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="6"/>
+                                        <ColumnDefinition Width="70"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="cmb_surf_fg_pat" Grid.Column="0" Height="26" DisplayMemberPath="Label"/>
+                                    <Button x:Name="btn_surf_fg_color" Grid.Column="2" Content="Màu" Height="26" Background="#000000" Foreground="White"/>
+                                </Grid>
+
+                                <CheckBox x:Name="chk_surf_bg" Content="Surface Background Pattern &amp; Màu" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <Grid Margin="18,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="6"/>
+                                        <ColumnDefinition Width="70"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="cmb_surf_bg_pat" Grid.Column="0" Height="26" DisplayMemberPath="Label"/>
+                                    <Button x:Name="btn_surf_bg_color" Grid.Column="2" Content="Màu" Height="26" Background="#CCCCCC" Foreground="Black"/>
+                                </Grid>
+
+                                <CheckBox x:Name="chk_cut_fg" Content="Cut Foreground Pattern (Drafting) &amp; Màu" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <Grid Margin="18,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="6"/>
+                                        <ColumnDefinition Width="70"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="cmb_cut_fg_pat" Grid.Column="0" Height="26" DisplayMemberPath="Label"/>
+                                    <Button x:Name="btn_cut_fg_color" Grid.Column="2" Content="Màu" Height="26" Background="#000000" Foreground="White"/>
+                                </Grid>
+
+                                <CheckBox x:Name="chk_cut_bg" Content="Cut Background Pattern (Drafting) &amp; Màu" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                                <Grid Margin="18,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="6"/>
+                                        <ColumnDefinition Width="70"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="cmb_cut_bg_pat" Grid.Column="0" Height="26" DisplayMemberPath="Label"/>
+                                    <Button x:Name="btn_cut_bg_color" Grid.Column="2" Content="Màu" Height="26" Background="#CCCCCC" Foreground="Black"/>
+                                </Grid>
+
+                                <Button x:Name="btn_apply_hatch" Content="Áp dụng Hatch hàng loạt" Height="30" Background="#2563EB" Foreground="White" BorderThickness="0" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</Window>

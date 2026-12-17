@@ -1,0 +1,7 @@
+title: "Batch\nUpgrade"
+tooltip: >-
+  Nâng cấp hàng loạt file Revit (.rvt, .rfa, .rte) lên phiên bản Revit đang mở.
+  Tự động xử lý workshared (detach & save as central), audit kiểm tra và sửa lỗi,
+  compact nén file, và tự động dọn dẹp backup .000x sinh ra.
+  Hỗ trợ chạy khi không mở model nào (zero-doc).
+author: WeBIM

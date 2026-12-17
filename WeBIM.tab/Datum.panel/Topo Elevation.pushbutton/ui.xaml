@@ -1,0 +1,249 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="pyRevit - Auto Spot Elevation cho Toposolid (Đánh Kích Thước Cao Độ Tự Động)"
+        Width="1200" Height="820"
+        MinHeight="650" MinWidth="950"
+        WindowStartupLocation="CenterScreen"
+        Background="#F8FAFC"
+        FontFamily="Segoe UI, Arial, sans-serif">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- HEADER SECTION -->
+        <Border Grid.Row="0" Background="#1E3A8A" CornerRadius="8" Padding="18,14" Margin="0,0,0,14">
+            <StackPanel>
+                <TextBlock Text="CÔNG CỤ ĐÁNH SPOT ELEVATION TỰ ĐỘNG CHO TOPOSOLID &amp; FLOOR" 
+                           Foreground="White" FontSize="18" FontWeight="Bold"/>
+                <TextBlock Text="Tự động bóc tách tất cả các điểm cao độ (SlabShapeVertices / Geometry) từ Toposolid được chọn và gán kích thước cao độ Spot Elevation hàng loạt." 
+                           Foreground="#E2E8F0" FontSize="13" Margin="0,4,0,0"/>
+            </StackPanel>
+        </Border>
+
+        <!-- STEP 1: TOPOSOLID SELECTION INFO -->
+        <Border Grid.Row="1" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,14,0">
+                    <TextBlock Text="1. Đối tượng Toposolid:" FontSize="14" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="lblTopoName" Text="Chưa chọn đối tượng nào" FontSize="14" FontWeight="SemiBold" Foreground="#1E40AF"/>
+                    <TextBlock x:Name="lblTopoDetails" Text="Vui lòng bấm chọn 1 Toposolid trong mô hình Revit hoặc chọn trước khi chạy tool." FontSize="12" Foreground="#64748B" Margin="0,2,0,0"/>
+                </StackPanel>
+
+                <Button x:Name="btnRefreshTopo" Grid.Column="2" Content="🔄 Làm mới" 
+                        Width="100" Height="36" Margin="0,0,10,0"
+                        Background="#64748B" Foreground="White" FontWeight="SemiBold" FontSize="13" BorderThickness="0" Cursor="Hand"/>
+
+                <Button x:Name="btnSelectTopo" Grid.Column="3" Content="👉 Chọn Toposolid trong mô hình" 
+                        Width="220" Height="36"
+                        Background="#0D9488" Foreground="White" FontWeight="Bold" FontSize="13" BorderThickness="0" Cursor="Hand"/>
+            </Grid>
+        </Border>
+
+        <!-- STEP 2: SETTINGS & FILTERS -->
+        <Border Grid.Row="2" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,0,0,12">
+            <StackPanel>
+                <TextBlock Text="2. Cấu hình Spot Elevation &amp; Bộ lọc điểm cao độ" FontSize="14" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,10"/>
+                
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="260"/>
+                        <ColumnDefinition Width="20"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="260"/>
+                        <ColumnDefinition Width="20"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0" Text="Kiểu Spot Elevation:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="13" Margin="0,0,8,0"/>
+                    <ComboBox x:Name="cbSpotTypes" Grid.Column="1" DisplayMemberPath="Name" Height="30" VerticalContentAlignment="Center" FontSize="13"/>
+
+                    <TextBlock Grid.Column="3" Text="Phân loại điểm:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="13" Margin="0,0,8,0"/>
+                    <ComboBox x:Name="cbPointFilter" Grid.Column="4" Height="30" VerticalContentAlignment="Center" FontSize="13">
+                        <ComboBoxItem Content="Tất cả các điểm cao độ" IsSelected="True"/>
+                        <ComboBoxItem Content="Chỉ điểm bên trong (Interior Points)"/>
+                        <ComboBoxItem Content="Chỉ điểm đường biên (Boundary / Edge)"/>
+                    </ComboBox>
+
+                    <TextBlock Grid.Column="6" Text="Phạm vi View:" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="13" Margin="0,0,8,0"/>
+                    <ComboBox x:Name="cbViewFilter" Grid.Column="7" Height="30" VerticalContentAlignment="Center" FontSize="13">
+                        <ComboBoxItem Content="Tất cả điểm (Bất kể ngoài khung nhìn)" IsSelected="True"/>
+                        <ComboBoxItem Content="Chỉ điểm trong vùng cắt (Crop Box)"/>
+                    </ComboBox>
+                </Grid>
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <CheckBox x:Name="chkSkipExisting" Grid.Column="0" Content="Bỏ qua vị trí đã có sẵn Spot trong View" IsChecked="True" VerticalAlignment="Center" FontSize="13" FontWeight="Medium" Margin="0,0,18,0"/>
+
+                    <CheckBox x:Name="chkProximity" Grid.Column="1" Content="Bỏ qua điểm quá gần nhau (&lt;)" IsChecked="False" VerticalAlignment="Center" FontSize="13" FontWeight="Medium" Margin="0,0,6,0"/>
+                    <TextBox x:Name="txtMinDist" Grid.Column="2" Text="0.3" Width="45" Height="26" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" FontSize="13" Margin="0,0,4,0"/>
+                    <TextBlock Grid.Column="3" Text="m" VerticalAlignment="Center" FontSize="13" Margin="0,0,18,0"/>
+
+                    <CheckBox x:Name="chkHasLeader" Grid.Column="4" Content="Tạo đường gióng (Leader Line)  |  Offset X:" IsChecked="False" VerticalAlignment="Center" FontSize="13" FontWeight="Medium" Margin="0,0,6,0"/>
+                    <TextBox x:Name="txtOffsetX" Grid.Column="5" Text="0.5" Width="45" Height="26" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" FontSize="13" Margin="0,0,4,0"/>
+                    <TextBlock Grid.Column="6" Text="m  - Offset Y:" VerticalAlignment="Center" FontSize="13" Margin="0,0,6,0"/>
+                    <TextBox x:Name="txtOffsetY" Grid.Column="7" Text="0.5" Width="45" Height="26" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" FontSize="13" HorizontalAlignment="Left"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- STEP 3: ELEVATION POINTS TABLE -->
+        <Border Grid.Row="3" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="14">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="3. Danh sách Điểm Cao Độ Toposolid" FontSize="15" FontWeight="Bold" Foreground="#0F172A"/>
+                        <TextBlock Text="Đánh dấu [Check] cho các điểm bạn muốn đặt Spot Elevation. Hệ thống tự động lọc các điểm không hợp lệ." 
+                                   FontSize="12" Foreground="#64748B" Margin="0,3,0,0"/>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button x:Name="btnFilterPoints" Content="⚡ Lọc &amp; Cập nhật bảng" Width="160" Height="30" Margin="0,0,10,0"
+                                Background="#2563EB" Foreground="White" FontWeight="Bold" FontSize="12" BorderThickness="0" Cursor="Hand"/>
+                        <Button x:Name="btnSelectAllPoints" Content="[x] Chọn tất cả hợp lệ" Width="140" Height="30" Margin="0,0,8,0"
+                                Background="#E2E8F0" Foreground="#1E293B" FontSize="12" BorderThickness="0" Cursor="Hand"/>
+                        <Button x:Name="btnUnselectAllPoints" Content="[ ] Bỏ chọn" Width="90" Height="30"
+                                Background="#E2E8F0" Foreground="#1E293B" FontSize="12" BorderThickness="0" Cursor="Hand"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- DATAGRID FOR POINTS WITH IDICTIONARY BINDING -->
+                <DataGrid x:Name="dgPoints" Grid.Row="2" 
+                          AutoGenerateColumns="False" 
+                          CanUserAddRows="False"
+                          GridLinesVisibility="Horizontal" 
+                          BorderBrush="#CBD5E1" 
+                          BorderThickness="1" 
+                          HeadersVisibility="Column"
+                          RowHeight="26"
+                          HorizontalScrollBarVisibility="Auto"
+                          AlternatingRowBackground="#F8FAFC">
+                    <DataGrid.Resources>
+                        <Style TargetType="DataGridColumnHeader">
+                            <Setter Property="Background" Value="#F1F5F9"/>
+                            <Setter Property="Foreground" Value="#334155"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                            <Setter Property="Height" Value="32"/>
+                            <Setter Property="Padding" Value="8,0"/>
+                        </Style>
+                        <Style TargetType="DataGridCell">
+                            <Setter Property="Padding" Value="8,4"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="DataGridCell">
+                                        <Border Padding="{TemplateBinding Padding}" 
+                                                BorderBrush="Transparent" BorderThickness="0" 
+                                                Background="{TemplateBinding Background}">
+                                            <ContentPresenter VerticalAlignment="Center"/>
+                                        </Border>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                            <Style.Triggers>
+                                <Trigger Property="IsSelected" Value="True">
+                                    <Setter Property="Background" Value="#DBEAFE"/>
+                                    <Setter Property="Foreground" Value="#1E3A8A"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGrid.Resources>
+                    <DataGrid.Columns>
+                        <DataGridTemplateColumn Header="Chọn" Width="55">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <CheckBox IsChecked="{Binding [IsChecked], Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" 
+                                              IsEnabled="{Binding [IsValid]}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="STT" Binding="{Binding [Index]}" Width="60" IsReadOnly="True"/>
+                        <DataGridTextColumn Header="Tọa độ X (m)" Binding="{Binding [X_Revit_m]}" Width="130" IsReadOnly="True" FontWeight="Medium"/>
+                        <DataGridTextColumn Header="Tọa độ Y (m)" Binding="{Binding [Y_Revit_m]}" Width="130" IsReadOnly="True" FontWeight="Medium"/>
+                        <DataGridTextColumn Header="Cao độ Z (m)" Binding="{Binding [Z_Revit_m]}" Width="130" IsReadOnly="True" FontWeight="Bold" Foreground="#0D9488"/>
+                        <DataGridTextColumn Header="Phân loại" Binding="{Binding [VertexTypeStr]}" Width="160" IsReadOnly="True"/>
+                        <DataGridTextColumn Header="Trạng thái" Binding="{Binding [StatusStr]}" Width="*">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{Binding [StatusColor]}"/>
+                                    <Setter Property="FontWeight" Value="Medium"/>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                <TextBlock x:Name="lblSummary" Grid.Row="3" Text="Tổng số điểm: 0  |  Hợp lệ: 0 điểm" 
+                           FontWeight="SemiBold" FontSize="13" Foreground="#1E3A8A" Margin="4,8,0,0"/>
+            </Grid>
+        </Border>
+
+        <!-- STEP 4: ACTIONS & SUBMIT -->
+        <Border Grid.Row="4" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,14,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                    <TextBlock Text="Sẵn sàng tạo kích thước cao độ" FontSize="13" FontWeight="SemiBold" Foreground="#0F172A"/>
+                    <TextBlock Text="Kiểm tra kỹ danh sách điểm hợp lệ ở trên trước khi thực hiện." FontSize="11" Foreground="#64748B"/>
+                </StackPanel>
+
+                <Button x:Name="btnExportCsv" Grid.Column="1" Content="📊 Xuất CSV Bảng Tọa Độ" 
+                        Width="180" Height="38" Margin="0,0,12,0"
+                        Background="#0D9488" Foreground="White" FontWeight="Bold" FontSize="13" BorderThickness="0" Cursor="Hand" IsEnabled="False"/>
+
+                <Button x:Name="btnCreateSpot" Grid.Column="2" Content="🚀 Đánh Spot Elevation Tự Động" 
+                        Width="240" Height="38" Margin="0,0,12,0"
+                        Background="#16A34A" Foreground="White" FontWeight="Bold" FontSize="14" BorderThickness="0" Cursor="Hand" IsEnabled="False"/>
+
+                <Button x:Name="btnClose" Grid.Column="3" Content="Đóng" 
+                        Width="100" Height="38"
+                        Background="#94A3B8" Foreground="White" FontWeight="SemiBold" FontSize="13" BorderThickness="0" Cursor="Hand"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

@@ -1,0 +1,123 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Text Style Manager - WeBIM" Height="660" Width="1320"
+        WindowStartupLocation="CenterScreen" ShowInTaskbar="False">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="10,5"/>
+            <Setter Property="Margin" Value="3"/>
+            <Setter Property="MinWidth" Value="90"/>
+        </Style>
+        <Style TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="5,0,3,0"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="3"/>
+            <Setter Property="Padding" Value="3,2"/>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="3"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Hàng 1: tìm kiếm + các lệnh trên danh sách style -->
+        <Border Grid.Row="0" Background="#F5F7FA" BorderBrush="#D1D5DB" BorderThickness="1"
+                CornerRadius="4" Padding="6" Margin="0,0,0,6">
+            <WrapPanel Orientation="Horizontal">
+                <TextBlock Text="Tìm:"/>
+                <TextBox x:Name="tbSearch" Width="180" TextChanged="tbSearch_TextChanged"/>
+                <Button x:Name="btnCheckAll" Content="Chọn tất cả" Click="btnCheckAll_Click"/>
+                <Button x:Name="btnUncheckAll" Content="Bỏ chọn" Click="btnUncheckAll_Click"/>
+                <Separator Margin="8,0" Width="1"/>
+                <Button x:Name="btnNew" Content="Thêm mới" Click="btnNew_Click"
+                        ToolTip="Tạo một Text Style mới (nhân bản từ style đang chọn hoặc style đầu tiên)"/>
+                <Button x:Name="btnDuplicate" Content="Nhân bản" Click="btnDuplicate_Click"
+                        ToolTip="Duplicate các style đã tick"/>
+                <Button x:Name="btnDelete" Content="Xoá" Click="btnDelete_Click"
+                        ToolTip="Xoá các style đã tick (text đang dùng style đó cũng bị xoá theo)"/>
+                <Button x:Name="btnPurge" Content="Purge (0 text)" Click="btnPurge_Click"
+                        ToolTip="Xoá toàn bộ style không có text nào sử dụng"/>
+                <Separator Margin="8,0" Width="1"/>
+                <Button x:Name="btnMerge" Content="Gộp (Merge)" Click="btnMerge_Click"
+                        ToolTip="Chuyển toàn bộ text của các style đã tick sang một style đích rồi xoá style thừa"/>
+                <Button x:Name="btnSelect" Content="Chọn text" Click="btnSelect_Click"
+                        ToolTip="Chọn các Text Note dùng style đã tick trong view hiện hành"/>
+                <Button x:Name="btnRefresh" Content="Tải lại" Click="btnRefresh_Click"/>
+            </WrapPanel>
+        </Border>
+
+        <!-- Hàng 2: gán nhanh thông số cho các dòng đã tick -->
+        <Border Grid.Row="1" Background="#FFFDF3" BorderBrush="#E5D9A6" BorderThickness="1"
+                CornerRadius="4" Padding="6" Margin="0,0,0,6">
+            <WrapPanel Orientation="Horizontal">
+                <TextBlock Text="Gán nhanh cho dòng đã tick:" FontWeight="Bold"/>
+                <TextBlock Text="Font"/>
+                <ComboBox x:Name="cbBulkFont" Width="180" IsEditable="True"/>
+                <TextBlock Text="Cỡ chữ (mm)"/>
+                <TextBox x:Name="tbBulkSize" Width="60"/>
+                <TextBlock Text="Hệ số rộng"/>
+                <TextBox x:Name="tbBulkWidth" Width="50"/>
+                <Button x:Name="btnBulkColor" Content="Màu..." Click="btnBulkColor_Click" MinWidth="70"/>
+                <TextBox x:Name="tbBulkColor" Width="80"/>
+                <Button x:Name="btnBulkApply" Content="Gán" Click="btnBulkApply_Click"
+                        ToolTip="Điền vào các ô bên trái (bỏ trống = không đổi) rồi bấm Gán"/>
+            </WrapPanel>
+        </Border>
+
+        <!-- Hàng 3: bảng chính -->
+        <DataGrid x:Name="dgStyles" Grid.Row="2"
+                  AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                  CanUserResizeRows="False" AlternatingRowBackground="#F9F9F9"
+                  RowHeight="24" ColumnHeaderHeight="30" SelectionMode="Extended"
+                  HeadersVisibility="Column" GridLinesVisibility="All"
+                  SelectionUnit="FullRow" PreviewKeyDown="dgStyles_PreviewKeyDown">
+            <DataGrid.Columns>
+                <DataGridTemplateColumn Header="✓" Width="30" SortMemberPath="IsChecked">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <CheckBox IsChecked="{Binding IsChecked, UpdateSourceTrigger=PropertyChanged}"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      Click="chkRow_Click"
+                                      ToolTip="Shift+click để tick cả dải, Ctrl+click dòng để chọn rời rạc"/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="Tên Text Style" Binding="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Width="230"/>
+                <DataGridComboBoxColumn Header="Font" SelectedItemBinding="{Binding Font, UpdateSourceTrigger=PropertyChanged}" Width="170"/>
+                <DataGridTextColumn Header="Cỡ chữ (mm)" Binding="{Binding Size, UpdateSourceTrigger=PropertyChanged}" Width="85"/>
+                <DataGridTextColumn Header="Hệ số rộng" Binding="{Binding WidthFactor, UpdateSourceTrigger=PropertyChanged}" Width="75"/>
+                <DataGridCheckBoxColumn Header="B" Binding="{Binding Bold, UpdateSourceTrigger=PropertyChanged}" Width="30"/>
+                <DataGridCheckBoxColumn Header="I" Binding="{Binding Italic, UpdateSourceTrigger=PropertyChanged}" Width="30"/>
+                <DataGridCheckBoxColumn Header="U" Binding="{Binding Underline, UpdateSourceTrigger=PropertyChanged}" Width="30"/>
+                <DataGridTextColumn Header="Màu (#RRGGBB)" Binding="{Binding Color, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
+                <DataGridComboBoxColumn Header="Nền" SelectedItemBinding="{Binding Background, UpdateSourceTrigger=PropertyChanged}" Width="110"/>
+                <DataGridCheckBoxColumn Header="Viền" Binding="{Binding ShowBorder, UpdateSourceTrigger=PropertyChanged}" Width="40"/>
+                <DataGridTextColumn Header="Tab (mm)" Binding="{Binding TabSize, UpdateSourceTrigger=PropertyChanged}" Width="70"/>
+                <DataGridComboBoxColumn Header="Mũi tên Leader" SelectedItemBinding="{Binding Arrowhead, UpdateSourceTrigger=PropertyChanged}" Width="150"/>
+                <DataGridTextColumn Header="Số text" Binding="{Binding Count}" IsReadOnly="True" Width="60"/>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <TextBlock Grid.Row="3" x:Name="tbStatus" Text="" Margin="2,6,2,0" Foreground="#374151" TextWrapping="Wrap"/>
+
+        <!-- Hàng 5: nút chính -->
+        <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+            <TextBlock Text="Sửa trực tiếp trên bảng rồi bấm ÁP DỤNG để ghi vào dự án." Foreground="#6B7280"/>
+            <Button x:Name="btnApply" Content="ÁP DỤNG" Click="btnApply_Click" FontWeight="Bold"
+                    Background="#2563EB" Foreground="White" MinWidth="120"/>
+            <Button x:Name="btnClose" Content="Đóng" Click="btnClose_Click"/>
+        </StackPanel>
+    </Grid>
+</Window>

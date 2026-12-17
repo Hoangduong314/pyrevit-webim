@@ -1,0 +1,10 @@
+title: Sync Phase
+tooltip: >-
+  Đồng bộ Phase Filters và Graphic Overrides từ project đang mở sang nhiều project khác.
+  Hỗ trợ file đang mở, các file Revit Link của file đang mở, hoặc chọn nhiều file RVT trên ổ đĩa.
+  Chọn filter nguồn, cập nhật filter trùng tên, tạo filter còn thiếu và đồng bộ Graphic Overrides
+  (Lines, Patterns, Halftone, Material); không đổi Phase của view.
+  File RVT độc lập trên ổ đĩa và file link được sao lưu trước khi lưu (file link tự động unload/reload).
+  File đang mở không tự Save hoặc Sync Central.
+author: WeBIM
+context: doc-project

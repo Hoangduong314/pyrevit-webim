@@ -1,0 +1,10 @@
+title: "Material\nEditor"
+tooltip: >-
+  Quản lý & chỉnh sửa vật liệu Revit toàn diện:
+  - Đổi tên hàng loạt & nhập Identity (Manufacturer, Model, Keynote, Mark, Description) từ Excel/CSV
+  - Tự động đồng bộ Shading Color từ màu trung bình Texture/Appearance
+  - Gán hàng loạt Surface & Cut Hatch Pattern
+  - Kiểm tra & dọn dẹp vật liệu thừa (Deep Purge) và tìm/nối lại Texture bị thiếu
+  - Tạo nhanh Material PBR từ thư mục Texture
+  - Hút vật liệu trực tiếp từ mặt (Eyedropper)
+author: WeBIM

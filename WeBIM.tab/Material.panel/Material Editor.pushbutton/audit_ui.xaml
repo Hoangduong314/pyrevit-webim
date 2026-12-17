@@ -1,0 +1,59 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Audit &amp; Purge Materials"
+        Width="560" Height="620"
+        WindowStartupLocation="CenterOwner"
+        Background="#F8FAFC"
+        FontFamily="Segoe UI"
+        FontSize="12">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+            <StackPanel>
+                <TextBlock Text="Kiểm tra sâu &amp; Dọn dẹp dự án (Deep Audit)" FontWeight="Bold" Margin="0,0,0,4"/>
+                <TextBlock Text="Quét Element, Paint, CompoundStructure, Object Styles và Family Parameters để tìm vật liệu thừa và texture mất link."
+                           TextWrapping="Wrap" Foreground="#64748B" FontSize="11" Margin="0,0,0,8"/>
+                <Button x:Name="btn_run_audit" Content="Quét toàn bộ dự án (Deep Audit)" Height="30" Background="#2563EB" Foreground="White" BorderThickness="0" FontWeight="SemiBold"/>
+            </StackPanel>
+        </Border>
+
+        <Border Grid.Row="1" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock x:Name="txt_unused_header" Grid.Row="0" Text="Vật liệu không sử dụng (0):" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                <ListBox x:Name="lst_unused" Grid.Row="1" SelectionMode="Extended" BorderBrush="#E2E8F0" FontSize="11"/>
+                <Grid Grid.Row="2" Margin="0,8,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="8"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Button x:Name="btn_select_unused" Grid.Column="0" Content="Tick Unused ở bảng chính" Height="28"/>
+                    <Button x:Name="btn_purge_unused" Grid.Column="2" Content="Xóa (Purge) đã chọn" Height="28" Background="#DC2626" Foreground="White" BorderThickness="0" FontWeight="SemiBold"/>
+                </Grid>
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="2" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock x:Name="txt_missing_header" Grid.Row="0" Text="Vật liệu thiếu Texture (0):" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                <ListBox x:Name="lst_missing_tex" Grid.Row="1" BorderBrush="#E2E8F0" FontSize="11"/>
+                <Button x:Name="btn_relink_textures" Grid.Row="2" Content="Tìm &amp; Nối lại Texture từ thư mục..." Height="30" Background="#0D9488" Foreground="White" BorderThickness="0" FontWeight="SemiBold" Margin="0,8,0,0"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

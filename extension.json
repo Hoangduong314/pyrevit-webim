@@ -1,0 +1,11 @@
+{
+  "type": "extension",
+  "name": "WeBIM",
+  "description": "Tab WeBIM - bộ công cụ Revit của Bim Vision Plus",
+  "author": "Bim Vision Plus",
+  "author_profile": "https://github.com/Hoangduong314",
+  "url": "https://github.com/Hoangduong314/pyrevit-webim.git",
+  "website": "",
+  "image": "",
+  "dependencies": []
+}

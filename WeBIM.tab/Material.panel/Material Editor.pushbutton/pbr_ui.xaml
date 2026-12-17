@@ -1,0 +1,63 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Tạo Material nhanh từ thư mục PBR"
+        Width="520" Height="520"
+        WindowStartupLocation="CenterOwner"
+        Background="#F8FAFC"
+        FontFamily="Segoe UI"
+        FontSize="12">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+            <StackPanel>
+                <TextBlock Text="Chọn thư mục hoặc chọn lẻ nhiều file ảnh PBR (Albedo, Bump/Normal, Roughness...)" FontWeight="Bold" Margin="0,0,0,8"/>
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="6"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="6"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="txt_pbr_folder" Grid.Column="0" Height="26" Padding="4,2" IsReadOnly="True"/>
+                    <Button x:Name="btn_browse_pbr" Grid.Column="2" Content="Chọn thư mục..." Padding="10,4"/>
+                    <Button x:Name="btn_browse_pbr_files" Grid.Column="4" Content="Chọn nhiều file..." Padding="10,4"/>
+                </Grid>
+
+                <CheckBox x:Name="chk_pbr_subfolders" Content="Quét các thư mục con (mỗi thư mục = 1 Material)" Margin="0,0,0,6"/>
+                <CheckBox x:Name="chk_pbr_sync_color" Content="Tự động lấy màu trung bình Albedo làm Shading Color" IsChecked="True" Margin="0,0,0,8"/>
+
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="80"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="85"/>
+                        <ColumnDefinition Width="60"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Prefix tên:" VerticalAlignment="Center"/>
+                    <TextBox x:Name="txt_pbr_prefix" Grid.Column="1" Height="25" Padding="4,2" Margin="0,0,10,0"/>
+                    <TextBlock Grid.Column="2" Text="Bump Amt:" VerticalAlignment="Center"/>
+                    <TextBox x:Name="txt_pbr_bump" Grid.Column="3" Height="25" Padding="4,2" Text="0.3"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <Border Grid.Row="1" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,10">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Text="Preview bộ map nhận diện được:" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                <ListBox x:Name="lst_pbr_preview" Grid.Row="1" BorderBrush="#E2E8F0" FontSize="11"/>
+            </Grid>
+        </Border>
+
+        <Button x:Name="btn_create_pbr" Grid.Row="2" Content="Tạo Material từ PBR" Height="32" Background="#0D9488" Foreground="White" BorderThickness="0" FontWeight="Bold"/>
+    </Grid>
+</Window>

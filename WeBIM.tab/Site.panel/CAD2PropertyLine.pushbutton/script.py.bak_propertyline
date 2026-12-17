@@ -1,0 +1,442 @@
+# -*- coding: utf-8 -*-
+__title__ = 'CAD to\nProperty Line'
+__doc__ = """Chuyển đổi các đường Line/Polyline trong Import CAD thành Property Line (ranh giới thửa đất) trong Revit.
+
+Cách sử dụng:
+1. Chọn một Import CAD (DWG/DXF đã Import hoặc Link vào Revit) trong view hiện tại,
+   hoặc chạy tool rồi chọn file CAD từ danh sách.
+2. Tool bóc tách các đường Line, Polyline, Arc từ CAD và tự nối chúng thành từng chuỗi liên tục.
+3. Chọn cao độ (Level) để đặt Property Line, hoặc giữ nguyên cao độ từ CAD.
+4. Mỗi chuỗi đường liên tục sẽ trở thành một Property Line."""
+
+from pyrevit import revit, DB, UI, forms, script
+
+doc = revit.doc
+uidoc = revit.uidoc
+logger = script.get_logger()
+
+# ------------------------------------------------------------------------------
+# HẰNG SỐ (đơn vị nội bộ Revit = feet)
+# ------------------------------------------------------------------------------
+JOIN_TOLERANCE = 0.01     # dung sai nối điểm giữa các đoạn (~3 mm)
+MIN_SEGMENT_LENGTH = 0.001  # bỏ qua đoạn quá ngắn (~0.3 mm)
+FEET_TO_M = 0.3048
+
+
+# ------------------------------------------------------------------------------
+# HÀM TIỆN ÍCH
+# ------------------------------------------------------------------------------
+def median(values):
+    s = sorted(values)
+    n = len(s)
+    if n == 0:
+        return 0.0
+    if n % 2 == 1:
+        return s[n // 2]
+    return (s[n // 2 - 1] + s[n // 2]) / 2.0
+
+
+def get_import_instances():
+    return DB.FilteredElementCollector(doc).OfClass(DB.ImportInstance).ToElements()
+
+
+def display_name(inst):
+    name = "Import CAD"
+    try:
+        cad_type = doc.GetElement(inst.GetTypeId())
+        if cad_type:
+            try:
+                name = cad_type.Name
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    view = "Model"
+    try:
+        if inst.OwnerViewId and inst.OwnerViewId != DB.ElementId.InvalidElementId:
+            v = doc.GetElement(inst.OwnerViewId)
+            if v:
+                view = v.Name
+    except Exception:
+        pass
+    return "{}  [{}]".format(name, view)
+
+
+# ------------------------------------------------------------------------------
+# LỌC CHỌN ĐỐI TƯỢNG IMPORT CAD
+# ------------------------------------------------------------------------------
+class CadImportItem(forms.TemplateListItem):
+    def __init__(self, inst):
+        super(CadImportItem, self).__init__(inst)
+
+    @property
+    def name(self):
+        return display_name(self.item)
+
+
+class _AutoElevation(object):
+    def __repr__(self):
+        return "<Tự động theo cao độ CAD>"
+
+
+AUTO_ELEVATION = _AutoElevation()
+
+
+class LevelChoice(forms.TemplateListItem):
+    """item = DB.Level hoặc AUTO_ELEVATION (tự động theo cao độ CAD)."""
+    def __init__(self, level, label):
+        super(LevelChoice, self).__init__(level)
+        self.label = label
+
+    @property
+    def name(self):
+        return self.label
+
+
+def unwrap(x):
+    """SelectFromList có thể trả về TemplateListItem hoặc chính phần tử gốc tùy phiên bản."""
+    if isinstance(x, forms.TemplateListItem):
+        return x.item
+    return x
+
+
+# ------------------------------------------------------------------------------
+# BÓC TÁCH HÌNH HỌC
+# ------------------------------------------------------------------------------
+def collect_raw_curves(geom_elem, out):
+    if geom_elem is None:
+        return
+    for obj in geom_elem:
+        if isinstance(obj, DB.GeometryInstance):
+            collect_raw_curves(obj.GetInstanceGeometry(), out)
+        elif isinstance(obj, DB.Curve):
+            out.append(obj)
+
+
+def flatten_curve(curve, z):
+    """Ép phẳng 1 Curve về mặt phẳng ngang Z = z, trả về danh sách Curve."""
+    if isinstance(curve, DB.Line):
+        p0 = curve.GetEndPoint(0)
+        p1 = curve.GetEndPoint(1)
+        a = DB.XYZ(p0.X, p0.Y, z)
+        b = DB.XYZ(p1.X, p1.Y, z)
+        if a.DistanceTo(b) < MIN_SEGMENT_LENGTH:
+            return []
+        try:
+            return [DB.Line.CreateBound(a, b)]
+        except Exception:
+            return []
+
+    if isinstance(curve, DB.Arc):
+        try:
+            p0 = curve.GetEndPoint(0)
+            p1 = curve.GetEndPoint(1)
+            pm = curve.Evaluate(0.5, True)
+            a = DB.XYZ(p0.X, p0.Y, z)
+            b = DB.XYZ(p1.X, p1.Y, z)
+            m = DB.XYZ(pm.X, pm.Y, z)
+            if a.DistanceTo(b) < MIN_SEGMENT_LENGTH:
+                return []
+            return [DB.Arc.Create(a, b, m)]
+        except Exception:
+            # Arc suy biến -> nối thẳng 2 đầu
+            p0 = curve.GetEndPoint(0)
+            p1 = curve.GetEndPoint(1)
+            a = DB.XYZ(p0.X, p0.Y, z)
+            b = DB.XYZ(p1.X, p1.Y, z)
+            if a.DistanceTo(b) >= MIN_SEGMENT_LENGTH:
+                try:
+                    return [DB.Line.CreateBound(a, b)]
+                except Exception:
+                    return []
+            return []
+
+    if isinstance(curve, DB.PolyLine):
+        pts = curve.GetCoordinates()
+        segs = []
+        for i in range(len(pts) - 1):
+            a = DB.XYZ(pts[i].X, pts[i].Y, z)
+            b = DB.XYZ(pts[i + 1].X, pts[i + 1].Y, z)
+            if a.DistanceTo(b) < MIN_SEGMENT_LENGTH:
+                continue
+            try:
+                segs.append(DB.Line.CreateBound(a, b))
+            except Exception:
+                pass
+        return segs
+
+    # Các dạng còn lại (Ellipse, NurbSpline, HermiteSpline, ...) -> tessellate
+    try:
+        pts = curve.Tessellate()
+        segs = []
+        for i in range(len(pts) - 1):
+            a = DB.XYZ(pts[i].X, pts[i].Y, z)
+            b = DB.XYZ(pts[i + 1].X, pts[i + 1].Y, z)
+            if a.DistanceTo(b) < MIN_SEGMENT_LENGTH:
+                continue
+            try:
+                segs.append(DB.Line.CreateBound(a, b))
+            except Exception:
+                pass
+        return segs
+    except Exception:
+        return []
+
+
+# ------------------------------------------------------------------------------
+# NỐI CÁC ĐOẠN THÀNH CHUỖI LIÊN TỤC
+# ------------------------------------------------------------------------------
+def build_chains(curves, tol):
+    segs = [[c.GetEndPoint(0), c.GetEndPoint(1), c, False] for c in curves]
+    chains = []
+
+    def next_forward(pt):
+        for j in range(len(segs)):
+            if segs[j][3]:
+                continue
+            if segs[j][0].DistanceTo(pt) < tol:
+                return j, False
+            if segs[j][1].DistanceTo(pt) < tol:
+                return j, True
+        return None
+
+    def next_backward(pt):
+        for j in range(len(segs)):
+            if segs[j][3]:
+                continue
+            if segs[j][1].DistanceTo(pt) < tol:
+                return j, False
+            if segs[j][0].DistanceTo(pt) < tol:
+                return j, True
+        return None
+
+    for i in range(len(segs)):
+        if segs[i][3]:
+            continue
+        segs[i][3] = True
+        chain = [segs[i][2]]
+        head = segs[i][0]
+        tail = segs[i][1]
+
+        while True:  # nối tiếp về phía trước
+            hit = next_forward(tail)
+            if hit is None:
+                break
+            j, rev = hit
+            segs[j][3] = True
+            c = segs[j][2]
+            if rev:
+                c = c.CreateReversed()
+            chain.append(c)
+            tail = c.GetEndPoint(1)
+
+        while True:  # nối tiếp về phía sau
+            hit = next_backward(head)
+            if hit is None:
+                break
+            j, rev = hit
+            segs[j][3] = True
+            c = segs[j][2]
+            if rev:
+                c = c.CreateReversed()
+            chain.insert(0, c)
+            head = c.GetEndPoint(0)
+
+        chains.append(chain)
+    return chains
+
+
+# ------------------------------------------------------------------------------
+# SKETCH PLANE & TẠO PROPERTY LINE
+# ------------------------------------------------------------------------------
+def find_or_create_sketch_plane(z):
+    tol = 1e-6
+    for sp in DB.FilteredElementCollector(doc).OfClass(DB.SketchPlane).ToElements():
+        try:
+            plane = sp.GetPlane()
+        except Exception:
+            continue
+        if plane is None:
+            continue
+        if plane.Normal.IsAlmostEqualTo(DB.XYZ.BasisZ) and abs(plane.Origin.Z - z) < tol:
+            return sp
+    plane = DB.Plane.CreateByNormalAndOrigin(DB.XYZ.BasisZ, DB.XYZ(0, 0, z))
+    return DB.SketchPlane.Create(doc, plane)
+
+
+def create_property_line(curves, sketch_plane):
+    ca = DB.CurveArray()
+    for c in curves:
+        ca.Append(c)
+
+    # Thử nhiều chữ ký API để tương thích nhiều phiên bản Revit
+    try:
+        return doc.NewPropertyLine(ca, sketch_plane)
+    except Exception:
+        pass
+    try:
+        return doc.Create.NewPropertyLine(ca, sketch_plane)
+    except Exception:
+        pass
+    if hasattr(DB, "PropertyLine") and hasattr(DB.PropertyLine, "Create"):
+        try:
+            return DB.PropertyLine.Create(doc, ca, sketch_plane)
+        except Exception:
+            pass
+    return None
+
+
+# ------------------------------------------------------------------------------
+# MAIN
+# ------------------------------------------------------------------------------
+def main():
+    # 1. Xác định Import CAD cần xử lý
+    selection_ids = uidoc.Selection.GetElementIds()
+    selected = []
+    for eid in selection_ids:
+        el = doc.GetElement(eid)
+        if el is not None and isinstance(el, DB.ImportInstance):
+            selected.append(el)
+
+    all_insts = list(get_import_instances())
+
+    if selected:
+        targets = selected
+    else:
+        if not all_insts:
+            forms.alert(
+                "Không tìm thấy Import CAD (DWG/DXF) nào trong dự án.\n\n"
+                "Hãy Import hoặc Link một file CAD vào Revit trước khi chạy tool.",
+                exitscript=True)
+            return
+        chosen = forms.SelectFromList.show(
+            [CadImportItem(i) for i in all_insts],
+            title="Chọn Import CAD cần chuyển thành Property Line",
+            button_name="Chọn",
+            multiselect=False)
+        if not chosen:
+            script.exit()
+        targets = [unwrap(chosen)]
+
+    # 2. Bóc tách hình học
+    opts = DB.Options()
+    opts.ComputeReferences = False
+    opts.IncludeNonVisibleObjects = True
+    opts.DetailLevel = DB.ViewDetailLevel.Fine
+
+    raw_curves = []
+    for inst in targets:
+        collect_raw_curves(inst.get_Geometry(opts), raw_curves)
+
+    if not raw_curves:
+        forms.alert(
+            "Không bóc tách được đường nào (Line/PolyLine/Arc) từ CAD đã chọn.\n\n"
+            "Lưu ý: file CAD phải chứa các đường Line hoặc Polyline (không phải Block thuần hay Hatch).",
+            exitscript=True)
+        return
+
+    counts = {"Line": 0, "Arc": 0, "PolyLine": 0, "Khác": 0}
+    z_values = []
+    for c in raw_curves:
+        if isinstance(c, DB.Line):
+            counts["Line"] += 1
+            z_values.append(c.GetEndPoint(0).Z)
+            z_values.append(c.GetEndPoint(1).Z)
+        elif isinstance(c, DB.Arc):
+            counts["Arc"] += 1
+            z_values.append(c.GetEndPoint(0).Z)
+            z_values.append(c.GetEndPoint(1).Z)
+        elif isinstance(c, DB.PolyLine):
+            counts["PolyLine"] += 1
+            for p in c.GetCoordinates():
+                z_values.append(p.Z)
+        else:
+            counts["Khác"] += 1
+
+    median_z = median(z_values)
+
+    # 3. Chọn cao độ đặt Property Line
+    levels = list(DB.FilteredElementCollector(doc).OfClass(DB.Level).ToElements())
+    levels.sort(key=lambda l: l.Elevation)
+
+    choices = [LevelChoice(AUTO_ELEVATION,
+                           "Tự động — giữ cao độ CAD (Z ≈ {:.3f} m)".format(median_z * FEET_TO_M))]
+    for lvl in levels:
+        choices.append(LevelChoice(lvl, "{}  (Cao độ {:.3f} m)".format(lvl.Name, lvl.Elevation * FEET_TO_M)))
+
+    choice = forms.SelectFromList.show(
+        choices,
+        title="Đặt cao độ (Z) cho Property Line",
+        button_name="Tạo Property Line",
+        multiselect=False)
+    if not choice:
+        script.exit()
+
+    choice_val = unwrap(choice)
+    if choice_val is AUTO_ELEVATION:
+        target_z = median_z
+    else:
+        target_z = choice_val.Elevation
+
+    # 4. Ép phẳng toàn bộ đường về mặt phẳng Z = target_z
+    flat_curves = []
+    for c in raw_curves:
+        flat_curves.extend(flatten_curve(c, target_z))
+
+    if not flat_curves:
+        forms.alert("Sau khi xử lý không còn đường hợp lệ để tạo Property Line.", exitscript=True)
+        return
+
+    # 5. Nối thành chuỗi liên tục
+    chains = build_chains(flat_curves, JOIN_TOLERANCE)
+
+    # 6. Tạo Property Line
+    created_ids = []
+    failed = 0
+    with revit.Transaction("CAD to Property Line"):
+        sketch_plane = find_or_create_sketch_plane(target_z)
+        for chain in chains:
+            pl = create_property_line(chain, sketch_plane)
+            if pl is not None:
+                created_ids.append(pl.Id)
+            else:
+                failed += 1
+
+    # 7. Chọn các Property Line vừa tạo để người dùng dễ thấy kết quả
+    try:
+        from System.Collections.Generic import List
+        ids = List[DB.ElementId]()
+        for eid in created_ids:
+            ids.Add(eid)
+        uidoc.Selection.SetElementIds(ids)
+    except Exception as e:
+        logger.debug("Không chọn được kết quả: {}".format(e))
+
+    # 8. Báo cáo
+    summary = (
+        "Kết quả chuyển đổi CAD → Property Line:\n\n"
+        "• Import CAD đã xử lý: {}\n"
+        "• Đường thô bóc tách: Line = {}, Arc = {}, PolyLine = {}, Khác = {}\n"
+        "• Đoạn sau làm phẳng: {}\n"
+        "• Chuỗi liên tục: {}\n"
+        "• Property Line tạo thành công: {}\n"
+        "• Lỗi: {}\n\n"
+        "Cao độ đặt: {:.3f} m"
+    ).format(
+        len(targets),
+        counts["Line"], counts["Arc"], counts["PolyLine"], counts["Khác"],
+        len(flat_curves),
+        len(chains),
+        len(created_ids),
+        failed,
+        target_z * FEET_TO_M)
+
+    if failed > 0:
+        summary += "\n\nMột số chuỗi bị lỗi có thể do hình học tự giao cắt hoặc suy biến."
+
+    forms.alert(summary, title="Hoàn tất")
+
+
+if __name__ == '__main__':
+    main()

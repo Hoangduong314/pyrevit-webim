@@ -1,0 +1,5 @@
+title: "Rotate\nInPlace"
+tooltip: >-
+  Xoay hàng loạt vật thể đã chọn một góc nhất định, mỗi vật thể tự xoay quanh
+  trục thẳng đứng đi qua điểm đặt (location point / tâm đường / tâm bounding box) của chính nó.
+author: BVP

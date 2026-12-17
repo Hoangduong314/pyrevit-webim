@@ -1,0 +1,308 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ẩn Section bị trùng &amp; Tạo Filter theo View Template (Hide Sections)"
+        Height="780" Width="1100"
+        MinHeight="660" MinWidth="940"
+        WindowStartupLocation="CenterScreen"
+        Background="#F8F9FA">
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- HEADER -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock Text="ẨN CÁC SECTION BỊ TRÙNG &amp; TẠO FILTER THEO VIEW TEMPLATE"
+                       FontSize="17" FontWeight="Bold" Foreground="#1A202C"/>
+            <TextBlock x:Name="lbl_target_views"
+                       Text="View đang xử lý: --"
+                       FontSize="12.5" FontWeight="SemiBold" Foreground="#2B6CB0" Margin="0,3,0,0"/>
+        </StackPanel>
+
+        <!-- SECTION 1: OVERLAP DETECTION & AUTO-KEEP RULES -->
+        <Border Grid.Row="1" Background="#EDF2F7" CornerRadius="6" Padding="12,8" Margin="0,0,0,10" BorderBrush="#CBD5E0" BorderThickness="1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.15*"/>
+                    <ColumnDefinition Width="18"/>
+                    <ColumnDefinition Width="1.25*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Left: Overlap Detection Settings -->
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="1. Tiêu chí nhận diện các Section bị trùng vị trí:"
+                               FontSize="12.5" FontWeight="Bold" Foreground="#2D3748" Margin="0,0,0,6"/>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                        <TextBlock Text="Khoảng cách lệch tối đa giữa 2 đường cắt (mm):"
+                                   VerticalAlignment="Center" Foreground="#2D3748" Margin="0,0,8,0"/>
+                        <TextBox x:Name="txt_tolerance_mm" Width="65" Height="25"
+                                 Text="50" VerticalContentAlignment="Center" HorizontalContentAlignment="Center"
+                                 BorderBrush="#CBD5E0" BorderThickness="1" Background="White"/>
+                        <Button x:Name="btn_reanalyze" Content="Quét lại"
+                                Margin="8,0,0,0" Padding="10,0" Height="25" Cursor="Hand"
+                                Background="#3182CE" Foreground="White" FontWeight="SemiBold" BorderThickness="0"
+                                Click="reanalyze_click"
+                                ToolTip="Tính toán lại các cụm Section bị trùng theo dung sai mới"/>
+                    </StackPanel>
+
+                    <CheckBox x:Name="chk_require_segment_overlap"
+                              Content="Yêu cầu 2 đường cắt có đoạn chồng lấn lên nhau (không tính 2 đoạn nối tiếp xa nhau)"
+                              IsChecked="True" Foreground="#2D3748" Margin="0,2,0,0"
+                              Checked="on_detection_rule_changed" Unchecked="on_detection_rule_changed"/>
+                </StackPanel>
+
+                <!-- Right: Smart Auto-Select Rule -->
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="2. Quy tắc gợi ý tự động chọn ẨN (chỉ giữ lại 1 Section mỗi cụm trùng):"
+                               FontSize="12.5" FontWeight="Bold" Foreground="#2D3748" Margin="0,0,0,6"/>
+
+                    <Grid Margin="0,0,0,5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Column="0" Text="Ưu tiên giữ lại:"
+                                   VerticalAlignment="Center" Foreground="#2D3748" Margin="0,0,8,0"/>
+
+                        <ComboBox x:Name="cmb_keep_rule" Grid.Column="1" Height="25"
+                                  VerticalContentAlignment="Center" SelectedIndex="0"
+                                  SelectionChanged="on_keep_rule_changed">
+                            <ComboBoxItem Content="Ưu tiên Section đã có Detail Number (đặt trên Sheet) + đúng View Template"/>
+                            <ComboBoxItem Content="Ưu tiên Section thuộc View Template được chọn bên dưới"/>
+                            <ComboBoxItem Content="Giữ lại Section đầu tiên trong mỗi nhóm (theo thứ tự Number / Tên)"/>
+                        </ComboBox>
+
+                        <Button x:Name="btn_apply_suggestion" Grid.Column="3"
+                                Content="Tự động gợi ý lại" Padding="10,0" Height="25" Cursor="Hand"
+                                Background="#2B6CB0" Foreground="White" FontWeight="SemiBold" BorderThickness="0"
+                                Click="apply_suggestion_click"
+                                ToolTip="Tự động giữ lại 1 Section tốt nhất mỗi nhóm trùng và tick ẨN các Section còn lại"/>
+                    </Grid>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="View Template ưu tiên giữ lại:"
+                                   VerticalAlignment="Center" Foreground="#2D3748" Margin="0,0,8,0"/>
+                        <ComboBox x:Name="cmb_preferred_template" Grid.Column="1" Height="25"
+                                  VerticalContentAlignment="Center"
+                                  SelectionChanged="on_preferred_template_changed"/>
+                    </Grid>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- SECTION 2: FILTER & BATCH SELECTION BAR -->
+        <Border Grid.Row="2" Background="White" CornerRadius="6" Padding="12,7" Margin="0,0,0,8" BorderBrush="#E2E8F0" BorderThickness="1">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="200"/>
+                    <ColumnDefinition Width="10"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="175"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="6"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="6"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="6"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBox x:Name="txt_search" Grid.Column="0" Height="27"
+                         VerticalContentAlignment="Center" Padding="6,0"
+                         BorderBrush="#CBD5E0" BorderThickness="1" Background="White"
+                         ToolTip="Tìm theo Detail Number, Sheet Number, Tên Section, View Template..."
+                         TextChanged="on_filter_changed"/>
+
+                <TextBlock Grid.Column="2" Text="Lọc Template:" VerticalAlignment="Center" Foreground="#2D3748" Margin="0,0,6,0"/>
+                <ComboBox x:Name="cmb_filter_template" Grid.Column="3" Height="27"
+                          VerticalContentAlignment="Center"
+                          SelectionChanged="on_filter_changed"/>
+
+                <CheckBox x:Name="chk_only_overlapping" Grid.Column="5"
+                          Content="Chỉ hiện các Section bị trùng"
+                          IsChecked="True" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="#2D3748"
+                          Checked="on_filter_changed" Unchecked="on_filter_changed"/>
+
+                <Button x:Name="btn_zoom_to" Grid.Column="7"
+                        Content="Chọn/Zoom trong Revit" Padding="10,0" Height="27" Cursor="Hand"
+                        Background="#EDF2F7" Foreground="#2B6CB0" FontWeight="SemiBold" BorderBrush="#CBD5E0" BorderThickness="1"
+                        Click="zoom_to_click"
+                        ToolTip="Chọn và phóng tới các dòng đang bôi đen trong màn hình Revit"/>
+
+                <Button x:Name="btn_check_highlighted" Grid.Column="9"
+                        Content="Đảo Tick dòng bôi đen" Padding="10,0" Height="27" Cursor="Hand"
+                        Background="#EDF2F7" Foreground="#2D3748" BorderBrush="#CBD5E0" BorderThickness="1"
+                        Click="check_highlighted_click"
+                        ToolTip="Tick hoặc bỏ tick tất cả các dòng đang bôi đen (hoặc nhấn phím Space)"/>
+
+                <Button x:Name="btn_select_all" Grid.Column="11"
+                        Content="Chọn hết" Padding="10,0" Height="27" Cursor="Hand"
+                        Background="#EDF2F7" Foreground="#2D3748" BorderBrush="#CBD5E0" BorderThickness="1"
+                        Click="select_all_click"/>
+
+                <Button x:Name="btn_select_none" Grid.Column="13"
+                        Content="Bỏ chọn hết" Padding="10,0" Height="27" Cursor="Hand"
+                        Background="#EDF2F7" Foreground="#2D3748" BorderBrush="#CBD5E0" BorderThickness="1"
+                        Click="select_none_click"/>
+            </Grid>
+        </Border>
+
+        <!-- SECTION 3: SECTIONS DATAGRID -->
+        <Grid Grid.Row="3" Margin="0,0,0,10">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <TextBlock Grid.Row="0"
+                       Text="3. Danh sách Section (Tick chọn vào cột 'Ẩn' các Section muốn ẩn thủ công - Nhấn phím Space để bật/tắt nhanh):"
+                       FontSize="12.5" FontWeight="Bold" Foreground="#2D3748" Margin="0,0,0,5"/>
+
+            <DataGrid x:Name="dg_sections" Grid.Row="1"
+                      AutoGenerateColumns="False"
+                      CanUserAddRows="False"
+                      CanUserDeleteRows="False"
+                      SelectionMode="Extended"
+                      SelectionUnit="FullRow"
+                      AlternatingRowBackground="#F7FAFC"
+                      GridLinesVisibility="Horizontal"
+                      HorizontalGridLinesBrush="#E2E8F0"
+                      BorderBrush="#CBD5E0" BorderThickness="1"
+                      Background="White"
+                      RowHeaderWidth="0"
+                      PreviewKeyDown="dg_sections_preview_keydown"
+                      MouseDoubleClick="dg_sections_double_click">
+                <DataGrid.Columns>
+                    <DataGridCheckBoxColumn Header="Ẩn"
+                                            Binding="{Binding IsSelectedToHide, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                            Width="50"/>
+                    <DataGridTextColumn Header="Nhóm trùng"
+                                        Binding="{Binding GroupLabel}"
+                                        IsReadOnly="True" Width="105"/>
+                    <DataGridTextColumn Header="Number (Detail)"
+                                        Binding="{Binding DetailNumberDisplay}"
+                                        IsReadOnly="True" Width="105"/>
+                    <DataGridTextColumn Header="Sheet Number"
+                                        Binding="{Binding SheetNumberDisplay}"
+                                        IsReadOnly="True" Width="105"/>
+                    <DataGridTextColumn Header="Tên Section (View Name)"
+                                        Binding="{Binding SectionName}"
+                                        IsReadOnly="True" Width="*"/>
+                    <DataGridTextColumn Header="View Template"
+                                        Binding="{Binding ViewTemplateName}"
+                                        IsReadOnly="True" Width="185"/>
+                    <DataGridTextColumn Header="Tỷ lệ"
+                                        Binding="{Binding ScaleDisplay}"
+                                        IsReadOnly="True" Width="65"/>
+                    <DataGridTextColumn Header="View chứa"
+                                        Binding="{Binding HostViewName}"
+                                        IsReadOnly="True" Width="140"/>
+                    <DataGridTextColumn Header="Trạng thái"
+                                        Binding="{Binding ActionStatusDisplay}"
+                                        IsReadOnly="True" Width="110"/>
+                </DataGrid.Columns>
+            </DataGrid>
+        </Grid>
+
+        <!-- SECTION 4: CREATE VIEW FILTER BY VIEW TEMPLATE -->
+        <Border Grid.Row="4" Background="#F0FFF4" CornerRadius="6" Padding="12,9" Margin="0,0,0,10" BorderBrush="#9AE6B4" BorderThickness="1">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,6">
+                    <TextBlock Text="4. Tạo View Filter ẩn Section lọc bằng View Template (Category: Sections):"
+                               FontSize="12.5" FontWeight="Bold" Foreground="#22543D"/>
+                    <TextBlock x:Name="lbl_host_template_info"
+                               Text="  (View Template của View hiện tại: --)"
+                               FontSize="12" Foreground="#2F855A" VerticalAlignment="Center"/>
+                </StackPanel>
+
+                <Grid Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="260"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="185"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0" Text="Quy tắc ẩn:" VerticalAlignment="Center" Foreground="#22543D" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="cmb_vf_operator" Grid.Column="1" Height="28" VerticalContentAlignment="Center" SelectedIndex="0">
+                        <ComboBoxItem Content="Ẩn Section KHÁC View Template đã chọn (Does not equal)"/>
+                        <ComboBoxItem Content="Ẩn Section CÙNG View Template đã chọn (Equals)"/>
+                    </ComboBox>
+
+                    <TextBlock Grid.Column="3" Text="View Template lọc:" VerticalAlignment="Center" Foreground="#22543D" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="cmb_vf_template" Grid.Column="4" Height="28" VerticalContentAlignment="Center"
+                              DisplayMemberPath="DisplayLabel"/>
+
+                    <TextBlock Grid.Column="6" Text="Gán Filter vào:" VerticalAlignment="Center" Foreground="#22543D" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="cmb_vf_apply_target" Grid.Column="7" Height="28" VerticalContentAlignment="Center" SelectedIndex="0">
+                        <ComboBoxItem Content="Tự động (View Template nếu có, hoặc View)"/>
+                        <ComboBoxItem Content="Chỉ gán vào View hiện tại"/>
+                        <ComboBoxItem Content="Chỉ gán vào View Template của View"/>
+                    </ComboBox>
+
+                    <Button x:Name="btn_create_filter" Grid.Column="9"
+                            Content="Tạo &amp; Áp dụng Filter ẩn Section" Padding="14,0" Height="28" Cursor="Hand"
+                            Background="#2F855A" Foreground="White" FontWeight="Bold" BorderThickness="0"
+                            Click="create_view_filter_click"
+                            ToolTip="Tạo ParameterFilterElement cho Category Sections lọc theo View Template và bỏ chọn Visibility trên View / View Template"/>
+                </Grid>
+            </Grid>
+        </Border>
+
+        <!-- FOOTER -->
+        <Grid Grid.Row="5">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="lbl_status"
+                           Text="Đã tick ẩn: 0 Section"
+                           FontSize="13" FontWeight="SemiBold" Foreground="#2D3748"/>
+                <TextBlock Text="  |  Mẹo: Double-click vào 1 dòng để phóng (Zoom) tới Section đó trên màn hình."
+                           FontSize="12" Foreground="#718096" VerticalAlignment="Center"/>
+            </StackPanel>
+
+            <Button x:Name="btn_cancel" Grid.Column="1"
+                    Content="Đóng / Hủy" Width="105" Height="35" Cursor="Hand"
+                    Background="#E2E8F0" Foreground="#4A5568" BorderThickness="0"
+                    Click="cancel_click"/>
+
+            <Button x:Name="btn_hide" Grid.Column="3"
+                    Content="Ẩn Section đã tick (Hide in View)" Width="215" Height="35" Cursor="Hand"
+                    Background="#E53E3E" Foreground="White" FontWeight="Bold" BorderThickness="0"
+                    Click="hide_click"/>
+        </Grid>
+    </Grid>
+</Window>

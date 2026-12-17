@@ -1,0 +1,7 @@
+title: Batch Export IFC
+tooltip: >-
+  Chọn hàng loạt file Revit (.rvt) và export IFC tự động: mỗi file ra một file
+  IFC cùng tên, đặt cùng thư mục với file gốc hoặc vào một thư mục chỉ định.
+  Chạy được ngay cả khi không mở project nào - file được mở nền (detach với
+  model workshared), export rồi đóng lại, không đụng tới model đang mở.
+author: WeBIM

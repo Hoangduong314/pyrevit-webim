@@ -1,0 +1,7 @@
+title: "RFA\nto BVO"
+tooltip: >-
+  Chuyển Revit family (.rfa) thành Vật thể WeBIM (.bvo v2) để nạp vào WeBuild:
+  tham số + giá trị từng Loại (đổi sang mét/độ), công thức (đã đối chiếu với Revit),
+  lớp IFC, hình 3D dạng lưới, ký hiệu mặt bằng; family chú thích (đầu trục, tag…) ra ký hiệu mm giấy.
+  Dùng trong Family Editor, với đối tượng đang chọn trong project, hoặc chọn nhiều file .rfa.
+author: WeBIM

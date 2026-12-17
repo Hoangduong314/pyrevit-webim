@@ -1,0 +1,19 @@
+title: Align
+tooltip: >-
+  Bộ công cụ căn chỉnh (Align Left, Right, Center, Top, Bottom, Middle),
+  phân bổ đều (Distribute) và đặt khoảng cách (Spacing) cho các vật thể được chọn theo hệ trục View hiện hành.
+author: WeBIM
+layout:
+  - Align Left
+  - Align Center
+  - Align Right
+  - -----
+  - Align Top
+  - Align Middle
+  - Align Bottom
+  - -----
+  - Distribute Horizontally
+  - Distribute Vertically
+  - -----
+  - Spacing Horizontally
+  - Spacing Vertically

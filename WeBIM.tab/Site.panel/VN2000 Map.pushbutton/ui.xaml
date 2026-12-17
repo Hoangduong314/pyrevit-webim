@@ -1,0 +1,170 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="VN2000 Map - Anh ve tinh, dia hinh &amp; nha 3D" SizeToContent="WidthAndHeight"
+        Width="470" MaxHeight="880" WindowStartupLocation="CenterScreen" ResizeMode="NoResize">
+    <DockPanel Margin="15" LastChildFill="True">
+
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button x:Name="btnOK" Content="Tai &amp; Tao trong Revit" Width="160" Height="28" Margin="0,0,10,0" Click="btnOK_Click"/>
+            <Button x:Name="btnCancel" Content="Huy" Width="80" Height="28" Click="btnCancel_Click"/>
+        </StackPanel>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="0,0,10,0">
+
+                <TextBlock x:Name="lblBBoxInfo" Margin="0,0,0,12" FontFamily="Consolas" FontSize="11"
+                           TextWrapping="Wrap" Background="#FFF0F0F0" Padding="8"/>
+
+                <StackPanel Margin="0,0,0,10">
+                    <TextBlock Text="Tinh / Thanh pho cua cong trinh:" FontWeight="Bold" Margin="0,0,0,4"/>
+                    <ComboBox x:Name="cbProvince" Height="24" Margin="0,0,0,8"
+                              ToolTip="Chon tinh de tu dien kinh tuyen truc. Neu ho so khao sat ghi gia tri khac, hay uu tien gia tri trong ho so."/>
+                    <StackPanel Orientation="Horizontal">
+                        <StackPanel Width="220" Margin="0,0,10,0">
+                            <TextBlock Text="Kinh tuyen truc VN2000 (do):" FontSize="11" Margin="0,0,0,4"/>
+                            <TextBox x:Name="txtCentralMeridian" Height="24" Padding="4,0"
+                                     ToolTip="VD: 105 (Ha Noi), 105.75 hoac 105 45 (TP.HCM)"/>
+                        </StackPanel>
+                        <StackPanel Width="150">
+                            <TextBlock Text="He so k0:" FontSize="11" Margin="0,0,0,4"/>
+                            <TextBox x:Name="txtK0" Height="24" Padding="4,0"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <CheckBox x:Name="chkDatumShift" Margin="0,8,0,4"
+                              Content="Ap dung chuyen doi datum VN-2000 -&gt; WGS-84 (7 tham so)"
+                              ToolTip="Bat: dung cho hau het du lieu khao sat VN. Tat: neu du lieu da dong bo san voi WGS-84. Chenh lech giua hai che do khoang 220m."/>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                        <StackPanel Width="180" Margin="0,0,10,0">
+                            <TextBlock Text="Hieu chinh them - Dong (m):" FontSize="11" Margin="0,0,0,4"/>
+                            <TextBox x:Name="txtNudgeE" Height="24" Padding="4,0"
+                                     ToolTip="Neu anh con lech sang phai X met thi nhap -X"/>
+                        </StackPanel>
+                        <StackPanel Width="180">
+                            <TextBlock Text="Hieu chinh them - Bac (m):" FontSize="11" Margin="0,0,0,4"/>
+                            <TextBox x:Name="txtNudgeN" Height="24" Padding="4,0"
+                                     ToolTip="Neu anh con lech len tren X met thi nhap -X"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <Border Background="#FFFFF8E1" BorderBrush="#FFE0C060" BorderThickness="1" Padding="8" Margin="0,8,0,0">
+                        <StackPanel>
+                            <TextBlock x:Name="lblLatLon" FontFamily="Consolas" FontSize="11" TextWrapping="Wrap"/>
+                            <Button x:Name="btnCheckMap" Content="Kiem tra vi tri nay tren Google Maps"
+                                    Height="26" Margin="0,8,0,0" Click="btnCheckMap_Click"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Margin="0,0,0,10">
+                    <TextBlock Text="Do phan giai anh (met/pixel):" FontWeight="Bold" Margin="0,0,0,4"/>
+                    <TextBox x:Name="txtPixelSize" Height="24" Padding="4,0" Width="120" HorizontalAlignment="Left"/>
+                </StackPanel>
+
+                <StackPanel Margin="0,0,0,10">
+                    <TextBlock Text="Nguon anh ve tinh:" FontWeight="Bold" Margin="0,0,0,4"/>
+                    <RadioButton x:Name="rbEsri" GroupName="ImgSource" Content="ESRI World Imagery (mien phi, khong can API key)" Margin="0,0,0,4"/>
+                    <RadioButton x:Name="rbGoogle" GroupName="ImgSource" Content="Google Static Maps (can API key rieng)" Margin="0,0,0,4"/>
+                    <TextBox x:Name="txtGoogleKey" Height="24" Padding="4,0" Margin="20,0,0,0"
+                             ToolTip="Google Maps Static API Key (Google Cloud Console)"/>
+                </StackPanel>
+
+                <Separator Margin="0,4,0,10"/>
+
+                <StackPanel Margin="0,0,0,10">
+                    <TextBlock Text="Tao dia hinh (Toposolid - Revit 2024+):" FontWeight="Bold" Margin="0,0,0,4"/>
+                    <RadioButton x:Name="rbTopoNone" GroupName="TopoMode" Content="Khong tao dia hinh (chi dat anh ve tinh)" Margin="0,0,0,3"/>
+                    <RadioButton x:Name="rbTopoFlat" GroupName="TopoMode" Content="Dia hinh PHANG (mot cao do co dinh)" Margin="0,0,0,3"/>
+                    <RadioButton x:Name="rbTopoDem" GroupName="TopoMode" Content="Theo DIA HINH THAT (lay do cao DEM toan cau ~30m)" Margin="0,0,0,6"/>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                        <StackPanel Width="170" Margin="0,0,10,0">
+                            <TextBlock Text="Cao do dia hinh phang (m):" FontSize="11" Margin="0,0,0,4"/>
+                            <TextBox x:Name="txtFlatElev" Height="24" Padding="4,0"/>
+                        </StackPanel>
+                        <StackPanel Width="200" VerticalAlignment="Bottom">
+                            <CheckBox x:Name="chkDrapeImage" Content="Phu anh ve tinh len mat Toposolid" FontSize="11"
+                                      ToolTip="Tao material tu anh ve tinh va Paint len mat tren cua Toposolid (de anh hien trong 3D/render)"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal">
+                        <StackPanel Width="170" Margin="0,0,10,0">
+                            <TextBlock Text="Khoang cach luoi diem (m):" FontSize="11" Margin="0,0,0,4"/>
+                            <TextBox x:Name="txtDemSpacing" Height="24" Padding="4,0"/>
+                        </StackPanel>
+                        <StackPanel Width="180">
+                            <TextBlock Text="Bo du lieu DEM (OpenTopoData):" FontSize="11" Margin="0,0,0,4"/>
+                            <TextBox x:Name="txtDemDataset" Height="24" Padding="4,0"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <StackPanel Width="170" Margin="0,0,10,0">
+                            <TextBlock Text="Dich cao do dia hinh (m):" FontSize="11" Margin="0,0,0,4"/>
+                            <TextBox x:Name="txtElevOffset" Height="24" Padding="4,0"
+                                     ToolTip="Cong them vao cao do DEM de khop voi cao do goc cua du an (VD: -7.5)"/>
+                        </StackPanel>
+                        <StackPanel Width="200" VerticalAlignment="Bottom">
+                            <CheckBox x:Name="chkAutoLevel" Content="Tu tao Level phu neu chua du thap" FontSize="11"
+                                      ToolTip="Tranh loi 'Toposolid is too thin for its given type' khi khong co Level nao nam du thap ben duoi dia hinh"/>
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+
+                <Separator Margin="0,4,0,10"/>
+
+                <StackPanel Margin="0,0,0,10">
+                    <TextBlock Text="Tao nha 3D hien trang (bao canh):" FontWeight="Bold" Margin="0,0,0,4"/>
+                    <RadioButton x:Name="rbBldNone" GroupName="BldMode" Content="Khong tao nha" Margin="0,0,0,3"/>
+                    <RadioButton x:Name="rbBldOsm" GroupName="BldMode" Margin="0,0,0,3"
+                                 Content="Tai tu dong tu OpenStreetMap (Overpass API - mien phi)"
+                                 ToolTip="Tu dong tai footprint + chieu cao cac nha nam trong dung vung da chon"/>
+                    <RadioButton x:Name="rbBldFile" GroupName="BldMode" Margin="0,0,0,4"
+                                 Content="Tu file GeoJSON co san (footprint + chieu cao)"
+                                 ToolTip="Dung khi ban da chuan bi du lieu tot hon: Overture Maps, Open Buildings 2.5D, du lieu khao sat..."/>
+                    <StackPanel Orientation="Horizontal" Margin="20,0,0,8">
+                        <TextBox x:Name="txtGeoJsonPath" Height="24" Width="330" Padding="4,0"
+                                 ToolTip="Duong dan file .geojson. Toa do WGS84 (lon,lat) hoac VN2000 (E,N) - cong cu tu nhan dien."/>
+                        <Button x:Name="btnBrowseGeoJson" Content="..." Width="34" Height="24" Margin="6,0,0,0" Click="btnBrowseGeoJson_Click"/>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                        <StackPanel Width="170" Margin="0,0,10,0">
+                            <TextBlock Text="Chieu cao mac dinh (m):" FontSize="11" Margin="0,0,0,4"/>
+                            <TextBox x:Name="txtBldDefaultHeight" Height="24" Padding="4,0"
+                                     ToolTip="Dung khi du lieu khong co ca chieu cao lan so tang"/>
+                        </StackPanel>
+                        <StackPanel Width="170">
+                            <TextBlock Text="Chieu cao 1 tang (m):" FontSize="11" Margin="0,0,0,4"/>
+                            <TextBox x:Name="txtBldFloorHeight" Height="24" Padding="4,0"
+                                     ToolTip="Dung de quy doi khi du lieu chi co so tang (building:levels)"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                        <StackPanel Width="170" Margin="0,0,10,0">
+                            <TextBlock Text="Cao do chan nha (m):" FontSize="11" Margin="0,0,0,4"/>
+                            <TextBox x:Name="txtBldBaseElev" Height="24" Padding="4,0"
+                                     ToolTip="Do dich cao do chan nha so voi mat bang dang mo (cung mat phang voi anh ve tinh). Chi dung khi KHONG bam theo dia hinh."/>
+                        </StackPanel>
+                        <StackPanel Width="170">
+                            <TextBlock Text="Gioi han so nha:" FontSize="11" Margin="0,0,0,4"/>
+                            <TextBox x:Name="txtBldMaxCount" Height="24" Padding="4,0"
+                                     ToolTip="Tranh lo tai ca phuong/quan vao file lam nang du an"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <CheckBox x:Name="chkBldFollowTerrain" Margin="0,0,0,3" FontSize="11"
+                              Content="Dat chan nha theo cao do dia hinh da tao (DEM / phang)"
+                              ToolTip="Dung lai chinh luoi diem DEM da tai - khong ton them truy van mang"/>
+                    <CheckBox x:Name="chkGroupBuildings" Margin="0,0,0,3" FontSize="11"
+                              Content="Group cac nha hien trang sau khi tao (khuyen nghi)"
+                              ToolTip="Gop toan bo khoi nha vao 1 Group de de an/hien, di chuyen, xoa cung luc"/>
+                </StackPanel>
+
+                <TextBlock Foreground="Gray" FontSize="10" TextWrapping="Wrap" Margin="0,0,0,4"
+                           Text="Luu y: Kinh tuyen truc phai khop voi du lieu khao sat da dung de thiet lap Shared Coordinates cua du an (xem Huong_Dan_Su_Dung.md). Anh ve tinh, dia hinh va nha hien trang lay tu nguon mien phi chi phu hop lam boi canh/render, khong thay the du lieu khao sat cho chinh khu dat cong trinh."/>
+
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</Window>
