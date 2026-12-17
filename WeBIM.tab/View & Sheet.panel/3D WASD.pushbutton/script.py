@@ -8,10 +8,12 @@ __persistentengine__ = True
 __title__ = "3D\nWASD"
 __author__ = "WeBIM"
 __doc__ = (
-    u"Điều khiển View 3D đang mở bằng bàn phím: "
-    u"WASD di chuyển, Q/E xuống/lên, phím mũi tên xoay góc nhìn."
+    u"Điều khiển View 3D đang mở bằng bàn phím ngay cả khi đang focus vào View 3D: "
+    u"WASD di chuyển, Q/E xuống/lên, phím mũi tên xoay góc nhìn, F8 tạm dừng."
 )
 
+import ctypes
+from ctypes import wintypes
 import math
 import time
 import clr
@@ -20,7 +22,7 @@ clr.AddReference("PresentationCore")
 clr.AddReference("PresentationFramework")
 clr.AddReference("WindowsBase")
 
-from System import TimeSpan
+from System import Action, TimeSpan
 from System.Windows import Application, Visibility
 from System.Windows.Input import Key, Keyboard
 from System.Windows.Media import SolidColorBrush, Color
@@ -43,6 +45,8 @@ BRUSH_FOCUS_ON = SolidColorBrush(Color.FromRgb(72, 187, 120))     # #48BB78
 BRUSH_FOCUS_OFF = SolidColorBrush(Color.FromRgb(237, 137, 54))    # #ED8936
 BRUSH_TEXT_ON = SolidColorBrush(Color.FromRgb(198, 246, 213))
 BRUSH_TEXT_OFF = SolidColorBrush(Color.FromRgb(254, 235, 200))
+BRUSH_BTN_ON = SolidColorBrush(Color.FromRgb(47, 133, 90))        # #2F855A
+BRUSH_BTN_OFF = SolidColorBrush(Color.FromRgb(183, 121, 31))      # #B7791F
 
 BRUSH_BADGE_PERSP = SolidColorBrush(Color.FromRgb(43, 108, 176))
 BRUSH_BADGE_ORTHO = SolidColorBrush(Color.FromRgb(183, 121, 31))
@@ -51,6 +55,85 @@ NAV_KEYS = (
     Key.W, Key.A, Key.S, Key.D, Key.Q, Key.E,
     Key.Up, Key.Down, Key.Left, Key.Right
 )
+
+# Win32 Low-Level Keyboard Hook constants & mappings
+WH_KEYBOARD_LL = 13
+WM_KEYDOWN = 0x0100
+WM_KEYUP = 0x0101
+WM_SYSKEYDOWN = 0x0104
+WM_SYSKEYUP = 0x0105
+
+VK_SHIFT = 0x10
+VK_CONTROL = 0x11
+VK_F8 = 0x77
+VK_R = 0x52
+
+VK_TO_TAG = {
+    0x57: "W",
+    0x41: "A",
+    0x53: "S",
+    0x44: "D",
+    0x51: "Q",
+    0x45: "E",
+    0x26: "UP",
+    0x28: "DOWN",
+    0x25: "LEFT",
+    0x27: "RIGHT",
+}
+
+
+class KBDLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [
+        ("vkCode", wintypes.DWORD),
+        ("scanCode", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("time", wintypes.DWORD),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+HOOKPROC_TYPE = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t)
+
+_USER32 = ctypes.windll.user32
+_KERNEL32 = ctypes.windll.kernel32
+
+_USER32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC_TYPE, ctypes.c_void_p, wintypes.DWORD]
+_USER32.SetWindowsHookExW.restype = ctypes.c_void_p
+_USER32.CallNextHookEx.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t, ctypes.c_ssize_t]
+_USER32.CallNextHookEx.restype = ctypes.c_ssize_t
+_USER32.UnhookWindowsHookEx.argtypes = [ctypes.c_void_p]
+_USER32.UnhookWindowsHookEx.restype = wintypes.BOOL
+_USER32.GetForegroundWindow.argtypes = []
+_USER32.GetForegroundWindow.restype = ctypes.c_void_p
+_USER32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD)]
+_USER32.GetWindowThreadProcessId.restype = wintypes.DWORD
+_USER32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+_USER32.GetAsyncKeyState.restype = ctypes.c_short
+_KERNEL32.GetCurrentProcessId.argtypes = []
+_KERNEL32.GetCurrentProcessId.restype = wintypes.DWORD
+_KERNEL32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+_KERNEL32.GetModuleHandleW.restype = ctypes.c_void_p
+
+_CURRENT_PID = _KERNEL32.GetCurrentProcessId()
+
+
+def _is_revit_foreground():
+    try:
+        hwnd = _USER32.GetForegroundWindow()
+        if not hwnd:
+            return False
+        pid = wintypes.DWORD(0)
+        _USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        return pid.value == _CURRENT_PID
+    except Exception:
+        return False
+
+
+def _is_vk_down(vk):
+    try:
+        return bool(_USER32.GetAsyncKeyState(vk) & 0x8000)
+    except Exception:
+        return False
 
 
 class NavState(object):
@@ -73,6 +156,10 @@ class NavState(object):
 
 NAV_STATE = NavState()
 HUD_WINDOW = None
+HOOK_HANDLE = None
+HOOK_CALLBACK_REF = None
+HOOK_PRESSED_TAGS = set()
+CAPTURE_ENABLED = True
 
 
 def _safe_normalize(vec, fallback=None):
@@ -294,6 +381,67 @@ NAV_HANDLER = NavExternalHandler()
 NAV_EVENT = UI.ExternalEvent.Create(NAV_HANDLER)
 
 
+def _uninstall_keyboard_hook():
+    global HOOK_HANDLE, HOOK_CALLBACK_REF
+    HOOK_PRESSED_TAGS.clear()
+    if HOOK_HANDLE:
+        try:
+            _USER32.UnhookWindowsHookEx(HOOK_HANDLE)
+        except Exception:
+            pass
+        HOOK_HANDLE = None
+    HOOK_CALLBACK_REF = None
+
+
+def _install_keyboard_hook():
+    global HOOK_HANDLE, HOOK_CALLBACK_REF
+    _uninstall_keyboard_hook()
+
+    def _hook_proc(nCode, wParam, lParam):
+        try:
+            if nCode >= 0 and HUD_WINDOW is not None and _is_revit_foreground():
+                kb = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                vk = kb.vkCode
+                is_down = wParam in (WM_KEYDOWN, WM_SYSKEYDOWN)
+                is_up = wParam in (WM_KEYUP, WM_SYSKEYUP)
+
+                if vk == VK_F8 and is_down:
+                    HUD_WINDOW.Dispatcher.BeginInvoke(Action(HUD_WINDOW.toggle_capture))
+                    return 1
+
+                if CAPTURE_ENABLED:
+                    if vk == VK_R and is_down:
+                        if not NAV_STATE.busy:
+                            NAV_STATE.pending_command = "reset_horizon"
+                            NAV_STATE.busy = True
+                            NAV_EVENT.Raise()
+                        return 1
+
+                    tag = VK_TO_TAG.get(vk)
+                    if tag is not None:
+                        if is_down:
+                            was_empty = not bool(HOOK_PRESSED_TAGS)
+                            HOOK_PRESSED_TAGS.add(tag)
+                            if was_empty:
+                                HUD_WINDOW.Dispatcher.BeginInvoke(Action(HUD_WINDOW.ensure_nav_started))
+                            return 1
+                        elif is_up:
+                            HOOK_PRESSED_TAGS.discard(tag)
+                            if not HOOK_PRESSED_TAGS:
+                                HUD_WINDOW.Dispatcher.BeginInvoke(Action(HUD_WINDOW.stop_if_idle))
+                            return 1
+        except Exception:
+            pass
+        return _USER32.CallNextHookEx(HOOK_HANDLE, nCode, wParam, lParam)
+
+    HOOK_CALLBACK_REF = HOOKPROC_TYPE(_hook_proc)
+    HOOK_HANDLE = _USER32.SetWindowsHookExW(WH_KEYBOARD_LL, HOOK_CALLBACK_REF, None, 0)
+    if not HOOK_HANDLE:
+        hmod = _KERNEL32.GetModuleHandleW(None)
+        HOOK_HANDLE = _USER32.SetWindowsHookExW(WH_KEYBOARD_LL, HOOK_CALLBACK_REF, hmod, 0)
+    return bool(HOOK_HANDLE)
+
+
 class WasdHudWindow(forms.WPFWindow):
     """Floating modeless HUD for WASD + QE 3D view navigation."""
 
@@ -302,6 +450,7 @@ class WasdHudWindow(forms.WPFWindow):
         self.pad_active_tag = None
         self.swap_qe = False
         self._last_active_tags = set()
+        self.hook_active = False
 
         self.key_borders = {
             "W": self.key_W,
@@ -317,8 +466,6 @@ class WasdHudWindow(forms.WPFWindow):
             "R": self.key_R,
         }
 
-        self.Activated += self.on_window_activated
-        self.Deactivated += self.on_window_deactivated
         self.PreviewKeyDown += self.on_preview_key_down
         self.PreviewKeyUp += self.on_preview_key_up
         self.Closing += self.on_window_closing
@@ -341,6 +488,44 @@ class WasdHudWindow(forms.WPFWindow):
         self.timer.Interval = TimeSpan.FromMilliseconds(TICK_MS)
         self.timer.Tick += self.on_timer_tick
 
+        self.hook_active = _install_keyboard_hook()
+        self._refresh_capture_ui()
+
+    def _refresh_capture_ui(self):
+        if CAPTURE_ENABLED:
+            self.dot_focus.Fill = BRUSH_FOCUS_ON
+            self.lbl_focus_status.Text = (
+                u"Đang BẬT — Bấm WASD ngay trong View 3D"
+                if self.hook_active
+                else u"Đang BẬT — Click HUD để điều khiển phím"
+            )
+            self.lbl_focus_status.Foreground = BRUSH_TEXT_ON
+            self.btn_toggle_capture.Content = u"Tạm dừng (F8)"
+            self.btn_toggle_capture.Background = BRUSH_BTN_ON
+        else:
+            self.dot_focus.Fill = BRUSH_FOCUS_OFF
+            self.lbl_focus_status.Text = u"Đã TẠM DỪNG — Phím trả về Revit"
+            self.lbl_focus_status.Foreground = BRUSH_TEXT_OFF
+            self.btn_toggle_capture.Content = u"Bật phím (F8)"
+            self.btn_toggle_capture.Background = BRUSH_BTN_OFF
+
+    def toggle_capture(self):
+        global CAPTURE_ENABLED
+        CAPTURE_ENABLED = not CAPTURE_ENABLED
+        if not CAPTURE_ENABLED:
+            HOOK_PRESSED_TAGS.clear()
+            self._stop_nav_loop()
+        self._refresh_capture_ui()
+
+    def ensure_nav_started(self):
+        if not self.timer.IsEnabled:
+            self._start_nav_loop()
+            self.on_timer_tick(None, None)
+
+    def stop_if_idle(self):
+        if not self._collect_active_tags():
+            self._stop_nav_loop()
+
     def _start_nav_loop(self):
         if not self.timer.IsEnabled:
             NAV_STATE.last_move_time = 0.0
@@ -352,50 +537,42 @@ class WasdHudWindow(forms.WPFWindow):
         NAV_STATE.last_move_time = 0.0
         self._highlight_keys(set())
 
-    def on_window_activated(self, sender, args):
-        self.dot_focus.Fill = BRUSH_FOCUS_ON
-        self.lbl_focus_status.Text = u"Đang nhận phím — Bấm WASD / QE / Mũi tên"
-        self.lbl_focus_status.Foreground = BRUSH_TEXT_ON
-
-    def on_window_deactivated(self, sender, args):
-        self.pad_active_tag = None
-        self.dot_focus.Fill = BRUSH_FOCUS_OFF
-        self.lbl_focus_status.Text = u"Mất focus — Click vào cửa sổ này để điều khiển phím"
-        self.lbl_focus_status.Foreground = BRUSH_TEXT_OFF
-        self._stop_nav_loop()
+    def on_toggle_capture_click(self, sender, args):
+        self.toggle_capture()
 
     def on_preview_key_down(self, sender, args):
         if args.Key == Key.Escape:
             self.Close()
             args.Handled = True
             return
-        if args.Key == Key.R:
+        if args.Key == Key.F8 and not self.hook_active:
+            self.toggle_capture()
+            args.Handled = True
+            return
+        if args.Key == Key.R and CAPTURE_ENABLED:
             if not NAV_STATE.busy:
                 NAV_STATE.pending_command = "reset_horizon"
                 NAV_STATE.busy = True
                 NAV_EVENT.Raise()
             args.Handled = True
             return
-        if args.Key in NAV_KEYS:
+        if args.Key in NAV_KEYS and CAPTURE_ENABLED:
             args.Handled = True
-            if not self.timer.IsEnabled:
-                self._start_nav_loop()
-                self.on_timer_tick(None, None)
+            self.ensure_nav_started()
 
     def on_preview_key_up(self, sender, args):
         if args.Key in NAV_KEYS:
             args.Handled = True
-            if not self._collect_active_tags():
-                self._stop_nav_loop()
+            self.stop_if_idle()
 
     def on_window_closing(self, sender, args):
         global HUD_WINDOW
         self._stop_nav_loop()
+        _uninstall_keyboard_hook()
         if HUD_WINDOW is self:
             HUD_WINDOW = None
 
     def on_pad_down(self, sender, args):
-        self.Focus()
         tag = getattr(sender, "Tag", None)
         if tag == "R":
             if not NAV_STATE.busy:
@@ -409,8 +586,7 @@ class WasdHudWindow(forms.WPFWindow):
 
     def on_pad_up(self, sender, args):
         self.pad_active_tag = None
-        if not self._collect_active_tags():
-            self._stop_nav_loop()
+        self.stop_if_idle()
 
     def on_mode_changed(self, sender, args):
         NAV_STATE.walk_mode = bool(self.rad_walk.IsChecked)
@@ -437,7 +613,6 @@ class WasdHudWindow(forms.WPFWindow):
             self.lbl_E_sub.Text = u"Lên"
 
     def on_toggle_perspective_click(self, sender, args):
-        self.Focus()
         if not NAV_STATE.busy:
             NAV_STATE.pending_command = "to_perspective"
             NAV_STATE.busy = True
@@ -460,27 +635,30 @@ class WasdHudWindow(forms.WPFWindow):
         if self.pad_active_tag:
             active_tags.add(self.pad_active_tag)
 
-        if self.IsActive:
-            if Keyboard.IsKeyDown(Key.W):
-                active_tags.add("W")
-            if Keyboard.IsKeyDown(Key.S):
-                active_tags.add("S")
-            if Keyboard.IsKeyDown(Key.A):
-                active_tags.add("A")
-            if Keyboard.IsKeyDown(Key.D):
-                active_tags.add("D")
-            if Keyboard.IsKeyDown(Key.Q):
-                active_tags.add("Q")
-            if Keyboard.IsKeyDown(Key.E):
-                active_tags.add("E")
-            if Keyboard.IsKeyDown(Key.Up):
-                active_tags.add("UP")
-            if Keyboard.IsKeyDown(Key.Down):
-                active_tags.add("DOWN")
-            if Keyboard.IsKeyDown(Key.Left):
-                active_tags.add("LEFT")
-            if Keyboard.IsKeyDown(Key.Right):
-                active_tags.add("RIGHT")
+        if CAPTURE_ENABLED:
+            if self.hook_active:
+                active_tags.update(HOOK_PRESSED_TAGS)
+            elif self.IsActive:
+                if Keyboard.IsKeyDown(Key.W):
+                    active_tags.add("W")
+                if Keyboard.IsKeyDown(Key.S):
+                    active_tags.add("S")
+                if Keyboard.IsKeyDown(Key.A):
+                    active_tags.add("A")
+                if Keyboard.IsKeyDown(Key.D):
+                    active_tags.add("D")
+                if Keyboard.IsKeyDown(Key.Q):
+                    active_tags.add("Q")
+                if Keyboard.IsKeyDown(Key.E):
+                    active_tags.add("E")
+                if Keyboard.IsKeyDown(Key.Up):
+                    active_tags.add("UP")
+                if Keyboard.IsKeyDown(Key.Down):
+                    active_tags.add("DOWN")
+                if Keyboard.IsKeyDown(Key.Left):
+                    active_tags.add("LEFT")
+                if Keyboard.IsKeyDown(Key.Right):
+                    active_tags.add("RIGHT")
         return active_tags
 
     def on_timer_tick(self, sender, args):
@@ -507,11 +685,10 @@ class WasdHudWindow(forms.WPFWindow):
         pitch_in = (1.0 if "UP" in active_tags else 0.0) - (1.0 if "DOWN" in active_tags else 0.0)
 
         mult = 1.0
-        if self.IsActive:
-            if Keyboard.IsKeyDown(Key.LeftShift) or Keyboard.IsKeyDown(Key.RightShift):
-                mult = 3.0
-            elif Keyboard.IsKeyDown(Key.LeftCtrl) or Keyboard.IsKeyDown(Key.RightCtrl):
-                mult = 0.25
+        if _is_vk_down(VK_SHIFT):
+            mult = 3.0
+        elif _is_vk_down(VK_CONTROL):
+            mult = 0.25
 
         if f_in == 0.0 and r_in == 0.0 and u_in == 0.0 and yaw_in == 0.0 and pitch_in == 0.0:
             return
@@ -570,7 +747,7 @@ def _close_existing_windows():
 
 
 def main():
-    global HUD_WINDOW
+    global HUD_WINDOW, CAPTURE_ENABLED
     active_uidoc = revit.uidoc
     if active_uidoc is None:
         forms.alert(u"Không tìm thấy dự án Revit nào đang mở.", title="3D WASD Navigator")
@@ -585,9 +762,9 @@ def main():
         return
 
     _close_existing_windows()
+    CAPTURE_ENABLED = True
     HUD_WINDOW = WasdHudWindow("ui.xaml", view)
     HUD_WINDOW.show()
-    HUD_WINDOW.Focus()
 
 
 if __name__ == "__main__":
