@@ -1,4 +1,8 @@
 # -*- coding: utf-8 -*-
+# Cửa sổ chạy modeless + dùng ExternalEvent / DispatcherTimer nên engine phải
+# sống tiếp sau khi main() kết thúc.
+__persistentengine__ = True
+
 """3D WASD Navigator: Control the active 3D view with WASD + QE + Arrow keys."""
 
 __title__ = "3D\nWASD"
@@ -9,14 +13,15 @@ __doc__ = (
 )
 
 import math
+import time
 import clr
 
 clr.AddReference("PresentationCore")
 clr.AddReference("PresentationFramework")
 clr.AddReference("WindowsBase")
 
-from System import Action, TimeSpan
-from System.Windows import Visibility
+from System import TimeSpan
+from System.Windows import Application, Visibility
 from System.Windows.Input import Key, Keyboard
 from System.Windows.Media import SolidColorBrush, Color
 from System.Windows.Threading import DispatcherTimer
@@ -25,7 +30,8 @@ from pyrevit import revit, DB, UI, forms
 
 FEET_TO_METERS = 0.3048
 METERS_TO_FEET = 1.0 / FEET_TO_METERS
-TICK_SECONDS = 0.04  # 25 FPS
+TICK_MS = 50                 # 20 Hz polling while keys are held
+MIN_FRAME_COOLDOWN = 0.03    # Breathing room (s) after Revit finishes a frame
 
 # Brushes for HUD feedback
 BRUSH_KEY_IDLE = SolidColorBrush(Color.FromRgb(45, 55, 72))       # #2D3748
@@ -40,6 +46,11 @@ BRUSH_TEXT_OFF = SolidColorBrush(Color.FromRgb(254, 235, 200))
 
 BRUSH_BADGE_PERSP = SolidColorBrush(Color.FromRgb(43, 108, 176))
 BRUSH_BADGE_ORTHO = SolidColorBrush(Color.FromRgb(183, 121, 31))
+
+NAV_KEYS = (
+    Key.W, Key.A, Key.S, Key.D, Key.Q, Key.E,
+    Key.Up, Key.Down, Key.Left, Key.Right
+)
 
 
 class NavState(object):
@@ -56,6 +67,8 @@ class NavState(object):
         self.move_speed_mps = 2.5
         self.rot_speed_dps = 55.0
         self.walk_mode = True
+        self.last_move_time = 0.0
+        self.last_exec_end = 0.0
 
 
 NAV_STATE = NavState()
@@ -69,7 +82,7 @@ def _safe_normalize(vec, fallback=None):
     return vec / length
 
 
-def _compute_new_orientation(view, state):
+def _compute_new_orientation(view, state, dt_sec):
     """Computes the next ViewOrientation3D from current orientation and NavState."""
     orient = view.GetOrientation()
     eye = orient.EyePosition
@@ -84,7 +97,6 @@ def _compute_new_orientation(view, state):
     # Horizontal forward vector for Walk mode
     horiz_fwd = _safe_normalize(DB.XYZ(fwd.X, fwd.Y, 0.0))
     if horiz_fwd is None:
-        # Looking nearly straight up or down: derive horizontal forward from up vector
         sign = 1.0 if fwd.Z < 0 else -1.0
         horiz_fwd = _safe_normalize(DB.XYZ(up.X * sign, up.Y * sign, 0.0), DB.XYZ.BasisY)
 
@@ -97,7 +109,7 @@ def _compute_new_orientation(view, state):
         move_fwd = fwd
         move_right = right
 
-    step_ft = state.move_speed_mps * state.speed_mult * TICK_SECONDS * METERS_TO_FEET
+    step_ft = state.move_speed_mps * state.speed_mult * dt_sec * METERS_TO_FEET
 
     delta = DB.XYZ.Zero
     if view.IsPerspective and abs(state.f_input) > 1e-6:
@@ -113,7 +125,7 @@ def _compute_new_orientation(view, state):
 
     # Yaw around world Z (left = +, right = -)
     if abs(state.yaw_input) > 1e-6:
-        dyaw = math.radians(state.rot_speed_dps * state.speed_mult * TICK_SECONDS * state.yaw_input)
+        dyaw = math.radians(state.rot_speed_dps * state.speed_mult * dt_sec * state.yaw_input)
         rot_z = DB.Transform.CreateRotation(world_z, dyaw)
         new_fwd = _safe_normalize(rot_z.OfVector(new_fwd), new_fwd)
         new_up = _safe_normalize(rot_z.OfVector(new_up), new_up)
@@ -121,10 +133,9 @@ def _compute_new_orientation(view, state):
 
     # Pitch around camera right vector (up = +, down = -)
     if abs(state.pitch_input) > 1e-6:
-        dpitch = math.radians(state.rot_speed_dps * state.speed_mult * TICK_SECONDS * state.pitch_input)
+        dpitch = math.radians(state.rot_speed_dps * state.speed_mult * dt_sec * state.pitch_input)
         rot_r = DB.Transform.CreateRotation(right, dpitch)
         cand_fwd = _safe_normalize(rot_r.OfVector(new_fwd), new_fwd)
-        # Prevent flipping past vertical
         if abs(cand_fwd.Z) < 0.985:
             new_fwd = cand_fwd
             new_up = _safe_normalize(right.CrossProduct(new_fwd), new_up)
@@ -183,7 +194,6 @@ class NavExternalHandler(UI.IExternalEventHandler):
                     t.Start()
                     view.ToggleToPerspective()
                     t.Commit()
-                    active_uidoc.RefreshActiveView()
                     self._notify_hud(view, None)
                 except Exception as ex:
                     if t.HasStarted():
@@ -201,7 +211,6 @@ class NavExternalHandler(UI.IExternalEventHandler):
                     t.Start()
                     view.SetOrientation(new_orient)
                     t.Commit()
-                    active_uidoc.RefreshActiveView()
                     self._notify_hud(view, None)
                 except Exception as ex:
                     if t.HasStarted():
@@ -210,7 +219,13 @@ class NavExternalHandler(UI.IExternalEventHandler):
                 return
 
             if cmd == "move":
-                # In Orthographic mode, W/S zooms the UIView instead of moving along forward
+                now = time.time()
+                if NAV_STATE.last_move_time > 0.0:
+                    dt_sec = max(0.02, min(0.25, now - NAV_STATE.last_move_time))
+                else:
+                    dt_sec = TICK_MS / 1000.0
+                NAV_STATE.last_move_time = now
+
                 did_zoom = False
                 if not view.IsPerspective and abs(NAV_STATE.f_input) > 1e-6:
                     uiview = _get_active_uiview(active_uidoc, view.Id)
@@ -229,13 +244,12 @@ class NavExternalHandler(UI.IExternalEventHandler):
                 )
 
                 if has_orient_change:
-                    new_orient = _compute_new_orientation(view, NAV_STATE)
+                    new_orient = _compute_new_orientation(view, NAV_STATE, dt_sec)
                     t = DB.Transaction(doc, "WeBIM 3D: WASD Navigate")
                     try:
                         t.Start()
                         view.SetOrientation(new_orient)
                         t.Commit()
-                        active_uidoc.RefreshActiveView()
                     except Exception as ex:
                         if t.HasStarted():
                             t.RollBack()
@@ -247,6 +261,7 @@ class NavExternalHandler(UI.IExternalEventHandler):
                 self._notify_hud(view, None)
 
         finally:
+            NAV_STATE.last_exec_end = time.time()
             NAV_STATE.busy = False
 
     def _notify_hud(self, view, error_msg):
@@ -267,7 +282,7 @@ class NavExternalHandler(UI.IExternalEventHandler):
                 }
             else:
                 info = {"error": error_msg}
-            HUD_WINDOW.Dispatcher.BeginInvoke(Action(lambda: HUD_WINDOW.update_view_info(info)))
+            HUD_WINDOW.update_view_info(info)
         except Exception:
             pass
 
@@ -286,6 +301,7 @@ class WasdHudWindow(forms.WPFWindow):
         forms.WPFWindow.__init__(self, xaml_file)
         self.pad_active_tag = None
         self.swap_qe = False
+        self._last_active_tags = set()
 
         self.key_borders = {
             "W": self.key_W,
@@ -304,6 +320,7 @@ class WasdHudWindow(forms.WPFWindow):
         self.Activated += self.on_window_activated
         self.Deactivated += self.on_window_deactivated
         self.PreviewKeyDown += self.on_preview_key_down
+        self.PreviewKeyUp += self.on_preview_key_up
         self.Closing += self.on_window_closing
 
         if initial_view is not None:
@@ -319,26 +336,33 @@ class WasdHudWindow(forms.WPFWindow):
                 "error": u"View 3D đang bị khóa (Locked)." if initial_view.IsLocked else None,
             })
 
+        # Event-driven timer: only runs while navigation keys or pad buttons are held
         self.timer = DispatcherTimer()
-        self.timer.Interval = TimeSpan.FromMilliseconds(int(TICK_SECONDS * 1000))
+        self.timer.Interval = TimeSpan.FromMilliseconds(TICK_MS)
         self.timer.Tick += self.on_timer_tick
-        self.timer.Start()
+
+    def _start_nav_loop(self):
+        if not self.timer.IsEnabled:
+            NAV_STATE.last_move_time = 0.0
+            self.timer.Start()
+
+    def _stop_nav_loop(self):
+        if self.timer.IsEnabled:
+            self.timer.Stop()
+        NAV_STATE.last_move_time = 0.0
+        self._highlight_keys(set())
 
     def on_window_activated(self, sender, args):
         self.dot_focus.Fill = BRUSH_FOCUS_ON
         self.lbl_focus_status.Text = u"Đang nhận phím — Bấm WASD / QE / Mũi tên"
         self.lbl_focus_status.Foreground = BRUSH_TEXT_ON
-        if not NAV_STATE.busy:
-            NAV_STATE.pending_command = "refresh_info"
-            NAV_STATE.busy = True
-            NAV_EVENT.Raise()
 
     def on_window_deactivated(self, sender, args):
         self.pad_active_tag = None
         self.dot_focus.Fill = BRUSH_FOCUS_OFF
         self.lbl_focus_status.Text = u"Mất focus — Click vào cửa sổ này để điều khiển phím"
         self.lbl_focus_status.Foreground = BRUSH_TEXT_OFF
-        self._highlight_keys(set())
+        self._stop_nav_loop()
 
     def on_preview_key_down(self, sender, args):
         if args.Key == Key.Escape:
@@ -352,15 +376,23 @@ class WasdHudWindow(forms.WPFWindow):
                 NAV_EVENT.Raise()
             args.Handled = True
             return
-        if args.Key in (Key.W, Key.A, Key.S, Key.D, Key.Q, Key.E,
-                        Key.Up, Key.Down, Key.Left, Key.Right):
+        if args.Key in NAV_KEYS:
             args.Handled = True
+            if not self.timer.IsEnabled:
+                self._start_nav_loop()
+                self.on_timer_tick(None, None)
+
+    def on_preview_key_up(self, sender, args):
+        if args.Key in NAV_KEYS:
+            args.Handled = True
+            if not self._collect_active_tags():
+                self._stop_nav_loop()
 
     def on_window_closing(self, sender, args):
-        try:
-            self.timer.Stop()
-        except Exception:
-            pass
+        global HUD_WINDOW
+        self._stop_nav_loop()
+        if HUD_WINDOW is self:
+            HUD_WINDOW = None
 
     def on_pad_down(self, sender, args):
         self.Focus()
@@ -372,9 +404,13 @@ class WasdHudWindow(forms.WPFWindow):
                 NAV_EVENT.Raise()
             return
         self.pad_active_tag = tag
+        self._start_nav_loop()
+        self.on_timer_tick(None, None)
 
     def on_pad_up(self, sender, args):
         self.pad_active_tag = None
+        if not self._collect_active_tags():
+            self._stop_nav_loop()
 
     def on_mode_changed(self, sender, args):
         NAV_STATE.walk_mode = bool(self.rad_walk.IsChecked)
@@ -408,6 +444,9 @@ class WasdHudWindow(forms.WPFWindow):
             NAV_EVENT.Raise()
 
     def _highlight_keys(self, active_tags):
+        if active_tags == self._last_active_tags:
+            return
+        self._last_active_tags = set(active_tags)
         for tag, border in self.key_borders.items():
             if tag in active_tags:
                 border.Background = BRUSH_KEY_ACTIVE
@@ -416,7 +455,7 @@ class WasdHudWindow(forms.WPFWindow):
                 border.Background = BRUSH_KEY_IDLE
                 border.BorderBrush = BRUSH_KEY_BORDER_IDLE
 
-    def on_timer_tick(self, sender, args):
+    def _collect_active_tags(self):
         active_tags = set()
         if self.pad_active_tag:
             active_tags.add(self.pad_active_tag)
@@ -442,10 +481,19 @@ class WasdHudWindow(forms.WPFWindow):
                 active_tags.add("LEFT")
             if Keyboard.IsKeyDown(Key.Right):
                 active_tags.add("RIGHT")
+        return active_tags
+
+    def on_timer_tick(self, sender, args):
+        active_tags = self._collect_active_tags()
+        if not active_tags:
+            self._stop_nav_loop()
+            return
 
         self._highlight_keys(active_tags)
 
-        if not active_tags or NAV_STATE.busy:
+        if NAV_STATE.busy:
+            return
+        if (time.time() - NAV_STATE.last_exec_end) < MIN_FRAME_COOLDOWN:
             return
 
         f_in = (1.0 if "W" in active_tags else 0.0) - (1.0 if "S" in active_tags else 0.0)
@@ -509,6 +557,18 @@ class WasdHudWindow(forms.WPFWindow):
             self.pnl_notice.Visibility = Visibility.Visible
 
 
+def _close_existing_windows():
+    try:
+        app = Application.Current
+        if app is None:
+            return
+        for win in list(app.Windows):
+            if getattr(win, "Title", "") == "3D WASD Navigator - WeBIM":
+                win.Close()
+    except Exception:
+        pass
+
+
 def main():
     global HUD_WINDOW
     active_uidoc = revit.uidoc
@@ -524,6 +584,7 @@ def main():
         )
         return
 
+    _close_existing_windows()
     HUD_WINDOW = WasdHudWindow("ui.xaml", view)
     HUD_WINDOW.show()
     HUD_WINDOW.Focus()
