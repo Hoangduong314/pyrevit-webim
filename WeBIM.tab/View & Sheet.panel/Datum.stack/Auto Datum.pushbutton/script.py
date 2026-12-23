@@ -1065,6 +1065,17 @@ def _is_dimension_valid_for_other_view(dimension, view, crop_transform, crop_min
         pass
     return False
 
+DIM_TAG_COMMENT = u"BVP-AutoDatum"
+
+def _is_tagged_auto_dimension(dimension):
+    try:
+        p = dimension.get_Parameter(DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
+        if p is not None and p.AsString() == DIM_TAG_COMMENT:
+            return True
+    except Exception:
+        pass
+    return False
+
 def delete_existing_datum_dimensions(view, datum_ids, crop_transform=None, crop_min=None, crop_max=None, protected_dim_ids=None):
     deleted_ids = []
     collector = DB.FilteredElementCollector(doc, view.Id).OfClass(DB.Dimension).WhereElementIsNotElementType()
@@ -1072,7 +1083,7 @@ def delete_existing_datum_dimensions(view, datum_ids, crop_transform=None, crop_
         dim_key = get_id_value(dimension.Id)
         if protected_dim_ids and dim_key in protected_dim_ids:
             continue
-        if is_datum_dimension(dimension, datum_ids):
+        if _is_tagged_auto_dimension(dimension) or is_datum_dimension(dimension, datum_ids):
             if _is_dimension_valid_for_other_view(dimension, view, crop_transform, crop_min, crop_max):
                 continue
             deleted_ids.append(dimension.Id)
@@ -1264,9 +1275,574 @@ def create_dimension_pair(view, items, axis, detail_offset, total_offset, label,
     if errors: return created, " | ".join(errors)
     return created, "{}: ok ({})".format(label, len(items))
 
-def create_plan_dimensions(view, crop_transform, detail_offset, total_offset, crop_min=None, crop_max=None, offset_mm=12.0, protected_dim_ids=None):
+def _tag_dimension(dimension):
+    try:
+        p = dimension.get_Parameter(DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
+        if p is not None and not p.IsReadOnly:
+            p.Set(DIM_TAG_COMMENT)
+    except Exception:
+        pass
+
+def _normalize_row_cfg(row_cfg, view):
+    line_snap_mm = 8.0
+    try:
+        line_snap_mm = get_dimension_line_snap_paper_distance() * 304.8
+    except Exception:
+        pass
+    if line_snap_mm <= 0:
+        line_snap_mm = 8.0
+    cfg = {}
+    for r in (1, 2, 3, 4):
+        src = {}
+        if row_cfg and r in row_cfg:
+            src = row_cfg[r] or {}
+        enabled = bool(src.get("enabled", r in (1, 2)))
+        try:
+            sp = float(src.get("spacing_mm", line_snap_mm))
+        except Exception:
+            sp = line_snap_mm
+        if sp <= 0:
+            sp = line_snap_mm
+        cfg[r] = {
+            "enabled": enabled,
+            "spacing_mm": sp,
+            "spacing_ft": mm_to_ft(sp * view.Scale),
+        }
+    return cfg
+
+def _row_offsets(cfg):
+    offsets = {}
+    total = 0.0
+    for r in (1, 2, 3, 4):
+        if cfg[r]["enabled"]:
+            total += cfg[r]["spacing_ft"]
+            offsets[r] = total
+    return offsets
+
+def _side_inward_sign(axis, side):
+    if axis == "horizontal":
+        return 1.0 if side == "bottom" else -1.0
+    return 1.0 if side == "left" else -1.0
+
+def _side_line_coord(base, offset, axis, side):
+    return base + _side_inward_sign(axis, side) * offset
+
+def _grid_side_base(items, axis, side):
+    if axis == "horizontal":
+        if side == "bottom":
+            return min(min(it["point_a"].Y, it["point_b"].Y) for it in items)
+        return max(max(it["point_a"].Y, it["point_b"].Y) for it in items)
+    if side == "left":
+        return min(min(it["point_a"].X, it["point_b"].X) for it in items)
+    return max(max(it["point_a"].X, it["point_b"].X) for it in items)
+
+def _dedupe_dim_items(items, tol_ft=None):
+    if tol_ft is None:
+        tol_ft = mm_to_ft(0.5)
+    ordered = sorted(items, key=lambda it: it["sort_value"])
+    unique = []
+    for it in ordered:
+        if unique and abs(it["sort_value"] - unique[-1]["sort_value"]) <= tol_ft:
+            continue
+        unique.append(it)
+    return unique
+
+def _dim_line_points(items, axis, line_coord):
+    lo = items[0]["sort_value"]
+    hi = items[-1]["sort_value"]
+    if hi - lo <= 1e-6:
+        return None
+    if axis == "horizontal":
+        return (lo, line_coord), (hi, line_coord)
+    return (line_coord, lo), (line_coord, hi)
+
+def _create_row_dim(view, items, axis, line_coord, crop_transform, protected_dim_ids, label, total_only=False):
+    if not items or len(items) < 2:
+        return None, "{}: not enough refs".format(label)
+    items = _dedupe_dim_items(items)
+    if len(items) < 2:
+        return None, "{}: not enough refs".format(label)
+    pts = _dim_line_points(items, axis, line_coord)
+    if pts is None:
+        return None, "{}: zero span".format(label)
+    start_xy, end_xy = pts
+    seed_items = [it for it in items if it.get("midpoint") is not None]
+    if not seed_items:
+        seed_items = [{"midpoint": DB.XYZ(0, 0, 0)}]
+    z_candidates = _get_candidate_seed_z_list(view, seed_items, crop_transform)
+    ref_array = make_end_reference_array(items) if total_only else make_reference_array(items)
+    dim = _try_create_dim_with_z_candidates(view, start_xy, end_xy, z_candidates, crop_transform, ref_array)
+    if dim is None and not total_only:
+        valid = _filter_valid_dim_items(view, items, start_xy, end_xy, z_candidates, crop_transform)
+        if len(valid) >= 2:
+            items = valid
+            pts = _dim_line_points(items, axis, line_coord)
+            if pts is not None:
+                start_xy, end_xy = pts
+                dim = _try_create_dim_with_z_candidates(view, start_xy, end_xy, z_candidates, crop_transform, make_reference_array(items))
+    if dim is None:
+        return None, "{}: failed".format(label)
+    _tag_dimension(dim)
+    if protected_dim_ids is not None:
+        protected_dim_ids.add(get_id_value(dim.Id))
+    return dim, "{}: ok".format(label)
+
+def _create_grid_side_rows(view, items, axis, side, base, cfg, offsets, crop_transform, protected_dim_ids, label):
     created = 0
     notes = []
+    if len(items) < MIN_DATUM_COUNT:
+        return created, notes
+    if cfg[1]["enabled"]:
+        coord = _side_line_coord(base, offsets[1], axis, side)
+        dim, msg = _create_row_dim(view, items, axis, coord, crop_transform, protected_dim_ids, label + " total", total_only=True)
+        notes.append(msg)
+        if dim is not None:
+            created += 1
+    if cfg[2]["enabled"]:
+        if not (len(items) == 2 and cfg[1]["enabled"]):
+            coord = _side_line_coord(base, offsets[2], axis, side)
+            dim, msg = _create_row_dim(view, items, axis, coord, crop_transform, protected_dim_ids, label + " chain")
+            notes.append(msg)
+            if dim is not None:
+                created += 1
+    return created, notes
+
+def _param_value_ft(element, names, builtin_names):
+    for bname in builtin_names:
+        bip = getattr(DB.BuiltInParameter, bname, None)
+        if bip is None:
+            continue
+        try:
+            p = element.get_Parameter(bip)
+            if p is not None:
+                v = p.AsDouble()
+                if v and v > 0:
+                    return v
+        except Exception:
+            pass
+    for name in names:
+        try:
+            p = element.LookupParameter(name)
+            if p is not None:
+                v = p.AsDouble()
+                if v and v > 0:
+                    return v
+        except Exception:
+            pass
+    return None
+
+def _get_wall_center_reference(wall):
+    try:
+        stable = u"{}:-9999:1".format(wall.UniqueId)
+        return DB.Reference.ParseFromStableRepresentation(doc, stable)
+    except Exception:
+        return None
+
+def _planar_face_coord_in_view(face, axis, crop_transform):
+    pt = None
+    try:
+        pt = face.Origin
+    except Exception:
+        pt = None
+    if pt is None:
+        try:
+            for loop in face.GetEdgesAsCurveLoops():
+                for cv in loop:
+                    pt = cv.GetEndPoint(0)
+                    break
+                if pt is not None:
+                    break
+        except Exception:
+            pt = None
+    if pt is None:
+        return None
+    loc = to_view_cs(pt, crop_transform)
+    return loc.X if axis == "horizontal" else loc.Y
+
+def _get_wall_side_face_items(wall, axis, crop_transform, base_item):
+    results = []
+    try:
+        opt = DB.Options()
+        opt.ComputeReferences = True
+        opt.IncludeNonVisibleObjects = False
+        geom = wall.get_Geometry(opt)
+        if geom is None:
+            return results
+        for obj in geom:
+            if not isinstance(obj, DB.Solid):
+                continue
+            try:
+                faces = obj.Faces
+            except Exception:
+                continue
+            for face in faces:
+                if not isinstance(face, DB.PlanarFace):
+                    continue
+                try:
+                    normal = face.FaceNormal
+                except Exception:
+                    continue
+                if abs(normal.Z) > 0.5:
+                    continue
+                if axis == "horizontal":
+                    if abs(normal.X) < 0.7:
+                        continue
+                else:
+                    if abs(normal.Y) < 0.7:
+                        continue
+                fref = None
+                try:
+                    fref = face.Reference
+                except Exception:
+                    fref = None
+                if fref is None:
+                    continue
+                coord = _planar_face_coord_in_view(face, axis, crop_transform)
+                if coord is None:
+                    continue
+                item = base_item.copy()
+                item["reference"] = fref
+                item["sort_value"] = coord
+                item["kind"] = "wall_face"
+                results.append(item)
+    except Exception:
+        pass
+    if len(results) < 2:
+        return []
+    results.sort(key=lambda it: it["sort_value"])
+    tol = mm_to_ft(0.1)
+    lowest = results[0]
+    highest = None
+    for it in reversed(results):
+        if abs(it["sort_value"] - lowest["sort_value"]) > tol:
+            highest = it
+            break
+    if highest is None:
+        return []
+    return [lowest, highest]
+
+def _sample_curve_view_points(curve, crop_transform):
+    pts = []
+    for u in (0.0, 0.25, 0.5, 0.75, 1.0):
+        try:
+            p = curve.Evaluate(u, True)
+        except Exception:
+            try:
+                p = curve.Evaluate(u)
+            except Exception:
+                continue
+        try:
+            pts.append(to_view_cs(p, crop_transform))
+        except Exception:
+            pass
+    return pts
+
+def _wall_center_sort_at_line(item, axis, line_coord):
+    if not item.get("is_curved"):
+        return item["sort_value"]
+    pts = item.get("view_pts") or []
+    if len(pts) < 2:
+        return item["sort_value"]
+    for i in range(len(pts) - 1):
+        a = pts[i]
+        b = pts[i + 1]
+        if axis == "horizontal":
+            ya = a.Y - line_coord
+            yb = b.Y - line_coord
+            if abs(ya) < 1e-9:
+                return a.X
+            if abs(yb) < 1e-9:
+                return b.X
+            if (ya > 0) != (yb > 0):
+                t = ya / (ya - yb)
+                return a.X + (b.X - a.X) * t
+        else:
+            xa = a.X - line_coord
+            xb = b.X - line_coord
+            if abs(xa) < 1e-9:
+                return a.Y
+            if abs(xb) < 1e-9:
+                return b.Y
+            if (xa > 0) != (xb > 0):
+                t = xa / (xa - xb)
+                return a.Y + (b.Y - a.Y) * t
+    return item["sort_value"]
+
+def collect_wall_dim_items(view, axis, crop_transform, crop_min, crop_max):
+    center_items = []
+    face_items = []
+    try:
+        walls = DB.FilteredElementCollector(doc).OfClass(DB.Wall).WhereElementIsNotElementType()
+    except Exception:
+        return center_items, face_items
+    tol = mm_to_ft(1.5)
+    for wall in walls:
+        try:
+            if wall.IsHidden(view):
+                continue
+        except Exception:
+            pass
+        try:
+            if wall.WallType.Kind == DB.WallKind.Curtain:
+                continue
+        except Exception:
+            pass
+        try:
+            loc = wall.Location
+            if not isinstance(loc, DB.LocationCurve):
+                continue
+            curve = loc.Curve
+            if curve is None:
+                continue
+            p0 = to_view_cs(curve.GetEndPoint(0), crop_transform)
+            p1 = to_view_cs(curve.GetEndPoint(1), crop_transform)
+        except Exception:
+            continue
+        is_line = isinstance(curve, DB.Line)
+        if is_line:
+            dx = p1.X - p0.X
+            dy = p1.Y - p0.Y
+            if abs(dx) + abs(dy) < 1e-9:
+                continue
+            runs_x = abs(dx) >= abs(dy)
+            if axis == "horizontal" and runs_x:
+                continue
+            if axis == "vertical" and not runs_x:
+                continue
+        mid = xyz_average(p0, p1)
+        if crop_min is not None and crop_max is not None:
+            if axis == "horizontal":
+                if mid.X < crop_min.X - tol or mid.X > crop_max.X + tol:
+                    continue
+                if max(p0.Y, p1.Y) < crop_min.Y - tol or min(p0.Y, p1.Y) > crop_max.Y + tol:
+                    continue
+            else:
+                if mid.Y < crop_min.Y - tol or mid.Y > crop_max.Y + tol:
+                    continue
+                if max(p0.X, p1.X) < crop_min.X - tol or min(p0.X, p1.X) > crop_max.X + tol:
+                    continue
+        sort_val = mid.X if axis == "horizontal" else mid.Y
+        midpoint_world = to_world_cs(mid, crop_transform)
+        base_item = {
+            "sort_value": sort_val,
+            "midpoint": midpoint_world,
+            "element": wall,
+            "view_midpoint": mid,
+            "kind": "wall_center",
+            "is_curved": not is_line,
+        }
+        center_ref = _get_wall_center_reference(wall)
+        if center_ref is not None:
+            c_item = base_item.copy()
+            c_item["reference"] = center_ref
+            if not is_line:
+                c_item["view_pts"] = _sample_curve_view_points(curve, crop_transform)
+            center_items.append(c_item)
+        if is_line:
+            face_items.extend(_get_wall_side_face_items(wall, axis, crop_transform, base_item))
+    return center_items, face_items
+
+def _get_family_instance_reference(fi, ref_type_name):
+    try:
+        ref_type = getattr(DB.FamilyInstanceReferenceType, ref_type_name, None)
+        if ref_type is None:
+            return None
+        refs = fi.GetReferences(ref_type)
+        if refs:
+            for r in refs:
+                if r is not None:
+                    return r
+    except Exception:
+        pass
+    return None
+
+def _get_opening_width_ft(fi, view, axis):
+    val = _param_value_ft(
+        fi,
+        [u"Rough Width", u"Width", u"Bề rộng", u"Chiều rộng"],
+        ["FAMILY_ROUGH_WIDTH_PARAM", "FAMILY_WIDTH_PARAM", "DOOR_WIDTH"],
+    )
+    if val is not None and val > 0:
+        return val
+    try:
+        bb = fi.get_BoundingBox(view)
+        if bb is not None:
+            if axis == "horizontal":
+                return abs(bb.Max.X - bb.Min.X)
+            return abs(bb.Max.Y - bb.Min.Y)
+    except Exception:
+        pass
+    return None
+
+def collect_opening_dim_items(view, axis, crop_transform, crop_min, crop_max):
+    center_items = []
+    width_items = []
+    seen = set()
+    elements = []
+    for cat in (DB.BuiltInCategory.OST_Doors, DB.BuiltInCategory.OST_Windows):
+        try:
+            col = DB.FilteredElementCollector(doc).OfCategory(cat).WhereElementIsNotElementType()
+            for el in col:
+                elements.append(el)
+        except Exception:
+            pass
+    tol = mm_to_ft(1.5)
+    for fi in elements:
+        if not isinstance(fi, DB.FamilyInstance):
+            continue
+        key = get_id_value(fi.Id)
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if fi.IsHidden(view):
+                continue
+        except Exception:
+            pass
+        center_world = None
+        try:
+            loc = fi.Location
+            if isinstance(loc, DB.LocationPoint):
+                center_world = loc.Point
+        except Exception:
+            center_world = None
+        if center_world is None:
+            try:
+                bb = fi.get_BoundingBox(view)
+                if bb is not None:
+                    center_world = xyz_average(bb.Min, bb.Max)
+            except Exception:
+                center_world = None
+        if center_world is None:
+            continue
+        cv = to_view_cs(center_world, crop_transform)
+        if crop_min is not None and crop_max is not None:
+            if cv.X < crop_min.X - tol or cv.X > crop_max.X + tol:
+                continue
+            if cv.Y < crop_min.Y - tol or cv.Y > crop_max.Y + tol:
+                continue
+        wdx = 0.0
+        wdy = 0.0
+        tr = None
+        try:
+            tr = fi.GetTransform()
+        except Exception:
+            tr = None
+        if tr is not None:
+            try:
+                origin_v = to_view_cs(tr.Origin, crop_transform)
+                bx_v = to_view_cs(tr.Origin + tr.BasisX, crop_transform)
+                wdx = bx_v.X - origin_v.X
+                wdy = bx_v.Y - origin_v.Y
+            except Exception:
+                tr = None
+        if tr is None:
+            try:
+                ho = fi.HandOrientation
+                zero_v = to_view_cs(DB.XYZ.Zero, crop_transform)
+                hv = to_view_cs(ho, crop_transform)
+                wdx = hv.X - zero_v.X
+                wdy = hv.Y - zero_v.Y
+            except Exception:
+                continue
+        length = (wdx * wdx + wdy * wdy) ** 0.5
+        if length < 1e-9:
+            continue
+        wdx /= length
+        wdy /= length
+        if axis == "horizontal":
+            if abs(wdx) < 0.7:
+                continue
+            axis_comp = wdx
+            center_sort = cv.X
+        else:
+            if abs(wdy) < 0.7:
+                continue
+            axis_comp = wdy
+            center_sort = cv.Y
+        base_item = {
+            "sort_value": center_sort,
+            "midpoint": center_world,
+            "element": fi,
+            "view_midpoint": cv,
+            "kind": "opening_center",
+        }
+        center_ref = _get_family_instance_reference(fi, "CenterLeftRight")
+        if center_ref is not None:
+            c_item = base_item.copy()
+            c_item["reference"] = center_ref
+            center_items.append(c_item)
+        left_ref = _get_family_instance_reference(fi, "Left")
+        right_ref = _get_family_instance_reference(fi, "Right")
+        if left_ref is not None and right_ref is not None:
+            width_ft = _get_opening_width_ft(fi, view, axis)
+            if width_ft and width_ft > 0:
+                half = width_ft * 0.5
+                left_item = base_item.copy()
+                left_item["reference"] = left_ref
+                left_item["kind"] = "opening_width"
+                left_item["sort_value"] = center_sort - half * axis_comp
+                right_item = base_item.copy()
+                right_item["reference"] = right_ref
+                right_item["kind"] = "opening_width"
+                right_item["sort_value"] = center_sort + half * axis_comp
+                width_items.append(left_item)
+                width_items.append(right_item)
+    return center_items, width_items
+
+def _choose_axis_side(axis, center_items, face_items, crop_min, crop_max):
+    items = center_items if center_items else face_items
+    if axis == "horizontal":
+        default_pair = ("bottom", "top")
+    else:
+        default_pair = ("left", "right")
+    if not items or crop_min is None or crop_max is None:
+        return default_pair[0]
+    coords = []
+    for it in items:
+        vm = it.get("view_midpoint")
+        if vm is None:
+            continue
+        coords.append(vm.Y if axis == "horizontal" else vm.X)
+    if not coords:
+        return default_pair[0]
+    avg = sum(coords) / float(len(coords))
+    if axis == "horizontal":
+        d_min = abs(avg - crop_min.Y)
+        d_max = abs(crop_max.Y - avg)
+    else:
+        d_min = abs(avg - crop_min.X)
+        d_max = abs(crop_max.X - avg)
+    return default_pair[0] if d_min <= d_max else default_pair[1]
+
+def _create_feature_rows_for_axis(view, axis, base, side, cfg, offsets, center_items, width_items, crop_transform, protected_dim_ids, label):
+    created = 0
+    notes = []
+    if cfg[3]["enabled"] and center_items:
+        coord3 = _side_line_coord(base, offsets[3], axis, side)
+        items3 = []
+        for it in center_items:
+            c = it.copy()
+            if c.get("kind") == "wall_center":
+                c["sort_value"] = _wall_center_sort_at_line(c, axis, coord3)
+            items3.append(c)
+        dim, msg = _create_row_dim(view, items3, axis, coord3, crop_transform, protected_dim_ids, label + " row3")
+        notes.append(msg)
+        if dim is not None:
+            created += 1
+    if cfg[4]["enabled"] and width_items:
+        coord4 = _side_line_coord(base, offsets[4], axis, side)
+        dim, msg = _create_row_dim(view, width_items, axis, coord4, crop_transform, protected_dim_ids, label + " row4")
+        notes.append(msg)
+        if dim is not None:
+            created += 1
+    return created, notes
+
+def create_plan_dimensions(view, crop_transform, row_cfg, crop_min=None, crop_max=None, offset_mm=12.0, protected_dim_ids=None):
+    created = 0
+    notes = []
+    cfg = _normalize_row_cfg(row_cfg, view)
+    offsets = _row_offsets(cfg)
     grid_items = collect_and_build_datums(view, DB.Grid, crop_transform, crop_min, crop_max, offset_mm)
     vertical_grids = []
     for item in grid_items:
@@ -1282,20 +1858,73 @@ def create_plan_dimensions(view, crop_transform, detail_offset, total_offset, cr
             item_copy["sort_value"] = item["midpoint"].Y
             horizontal_grids.append(item_copy)
     horizontal_grids.sort(key=lambda x: x["sort_value"])
+    if vertical_grids:
+        vertical_grids = deduplicate_sorted_datums(vertical_grids)
+    if horizontal_grids:
+        horizontal_grids = deduplicate_sorted_datums(horizontal_grids)
 
-    count, note = create_dimension_pair(view, vertical_grids, "horizontal", detail_offset, total_offset, "plan vertical grids", crop_transform, "bottom", crop_min, crop_max, offset_mm, protected_dim_ids)
-    created += count; notes.append(note)
-    count, note = create_dimension_pair(view, vertical_grids, "horizontal", detail_offset, total_offset, "plan vertical grids top", crop_transform, "top", crop_min, crop_max, offset_mm, protected_dim_ids)
-    created += count; notes.append(note)
-    count, note = create_dimension_pair(view, horizontal_grids, "vertical", detail_offset, total_offset, "plan horizontal grids right", crop_transform, "right", crop_min, crop_max, offset_mm, protected_dim_ids)
-    created += count; notes.append(note)
-    count, note = create_dimension_pair(view, horizontal_grids, "vertical", detail_offset, total_offset, "plan horizontal grids left", crop_transform, "left", crop_min, crop_max, offset_mm, protected_dim_ids)
-    created += count; notes.append(note)
+    bases = {}
+    if len(vertical_grids) >= MIN_DATUM_COUNT:
+        bases["bottom"] = _grid_side_base(vertical_grids, "horizontal", "bottom")
+        bases["top"] = _grid_side_base(vertical_grids, "horizontal", "top")
+    if len(horizontal_grids) >= MIN_DATUM_COUNT:
+        bases["left"] = _grid_side_base(horizontal_grids, "vertical", "left")
+        bases["right"] = _grid_side_base(horizontal_grids, "vertical", "right")
+
+    if cfg[1]["enabled"] or cfg[2]["enabled"]:
+        if len(vertical_grids) >= MIN_DATUM_COUNT:
+            for side in ("bottom", "top"):
+                base = bases[side]
+                count, note = _create_grid_side_rows(view, vertical_grids, "horizontal", side, base, cfg, offsets, crop_transform, protected_dim_ids, "plan vertical grids " + side)
+                created += count
+                notes.extend(note)
+        if len(horizontal_grids) >= MIN_DATUM_COUNT:
+            for side in ("right", "left"):
+                base = bases[side]
+                count, note = _create_grid_side_rows(view, horizontal_grids, "vertical", side, base, cfg, offsets, crop_transform, protected_dim_ids, "plan horizontal grids " + side)
+                created += count
+                notes.extend(note)
+
+    if cfg[3]["enabled"] or cfg[4]["enabled"]:
+        if crop_min is not None and crop_max is not None:
+            wc_h, wf_h = collect_wall_dim_items(view, "horizontal", crop_transform, crop_min, crop_max)
+            oc_h, ow_h = collect_opening_dim_items(view, "horizontal", crop_transform, crop_min, crop_max)
+            centers_h = wc_h + oc_h
+            widths_h = wf_h + ow_h
+            if centers_h or widths_h:
+                side_h = _choose_axis_side("horizontal", centers_h, widths_h, crop_min, crop_max)
+                if side_h in bases:
+                    base_h = bases[side_h]
+                elif side_h == "bottom":
+                    base_h = crop_min.Y
+                else:
+                    base_h = crop_max.Y
+                count, note = _create_feature_rows_for_axis(view, "horizontal", base_h, side_h, cfg, offsets, centers_h, widths_h, crop_transform, protected_dim_ids, "plan wall/opening X")
+                created += count
+                notes.extend(note)
+
+            wc_v, wf_v = collect_wall_dim_items(view, "vertical", crop_transform, crop_min, crop_max)
+            oc_v, ow_v = collect_opening_dim_items(view, "vertical", crop_transform, crop_min, crop_max)
+            centers_v = wc_v + oc_v
+            widths_v = wf_v + ow_v
+            if centers_v or widths_v:
+                side_v = _choose_axis_side("vertical", centers_v, widths_v, crop_min, crop_max)
+                if side_v in bases:
+                    base_v = bases[side_v]
+                elif side_v == "left":
+                    base_v = crop_min.X
+                else:
+                    base_v = crop_max.X
+                count, note = _create_feature_rows_for_axis(view, "vertical", base_v, side_v, cfg, offsets, centers_v, widths_v, crop_transform, protected_dim_ids, "plan wall/opening Y")
+                created += count
+                notes.extend(note)
     return created, notes
 
-def create_vertical_view_dimensions(view, crop_transform, detail_offset, total_offset, crop_min=None, crop_max=None, offset_mm=12.0, protected_dim_ids=None):
+def create_vertical_view_dimensions(view, crop_transform, row_cfg, crop_min=None, crop_max=None, offset_mm=12.0, protected_dim_ids=None):
     created = 0
     notes = []
+    cfg = _normalize_row_cfg(row_cfg, view)
+    offsets = _row_offsets(cfg)
     grid_items = collect_and_build_datums(view, DB.Grid, crop_transform, crop_min, crop_max, offset_mm)
     vertical_grids = []
     for item in grid_items:
@@ -1312,21 +1941,28 @@ def create_vertical_view_dimensions(view, crop_transform, detail_offset, total_o
             item_copy["sort_value"] = item["midpoint"].Y
             levels.append(item_copy)
     levels.sort(key=lambda x: x["sort_value"])
-
-    count, note = create_dimension_pair(view, vertical_grids, "horizontal", detail_offset, total_offset, "vertical-view grids", crop_transform, "bottom", crop_min, crop_max, offset_mm, protected_dim_ids)
-    created += count; notes.append(note)
-    count, note = create_dimension_pair(view, levels, "vertical", detail_offset, total_offset, "levels", crop_transform, "right", crop_min, crop_max, offset_mm, protected_dim_ids)
-    created += count; notes.append(note)
+    if cfg[1]["enabled"] or cfg[2]["enabled"]:
+        if len(vertical_grids) >= MIN_DATUM_COUNT:
+            vertical_grids = deduplicate_sorted_datums(vertical_grids)
+            base = _grid_side_base(vertical_grids, "horizontal", "bottom")
+            count, note = _create_grid_side_rows(view, vertical_grids, "horizontal", "bottom", base, cfg, offsets, crop_transform, protected_dim_ids, "vertical-view grids")
+            created += count
+            notes.extend(note)
+        if len(levels) >= MIN_DATUM_COUNT:
+            levels = deduplicate_sorted_datums(levels)
+            base = _grid_side_base(levels, "vertical", "right")
+            count, note = _create_grid_side_rows(view, levels, "vertical", "right", base, cfg, offsets, crop_transform, protected_dim_ids, "levels")
+            created += count
+            notes.extend(note)
     return created, notes
 
-def run_quick_dim(offset_mm=12.0):
+def run_quick_dim(offset_mm=12.0, row_cfg=None):
     views = dim_get_target_views()
     if not views:
         report_error(u"No valid view found for Quick Dim.")
         return
 
     created_total = 0
-    line_snap = get_dimension_line_snap_paper_distance()
     datum_ids = get_datum_ids(doc)
     protected_dim_ids = set()
 
@@ -1342,13 +1978,11 @@ def run_quick_dim(offset_mm=12.0):
                 continue
 
             delete_existing_datum_dimensions(view, datum_ids, crop_transform, crop_min, crop_max, protected_dim_ids)
-            view_total_offset = line_snap * view.Scale
-            view_detail_offset = view_total_offset + (line_snap * view.Scale)
 
             if dim_is_plan_view(view):
-                created, _ = create_plan_dimensions(view, crop_transform, view_detail_offset, view_total_offset, crop_min, crop_max, offset_mm, protected_dim_ids)
+                created, _ = create_plan_dimensions(view, crop_transform, row_cfg, crop_min, crop_max, offset_mm, protected_dim_ids)
             else:
-                created, _ = create_vertical_view_dimensions(view, crop_transform, view_detail_offset, view_total_offset, crop_min, crop_max, offset_mm, protected_dim_ids)
+                created, _ = create_vertical_view_dimensions(view, crop_transform, row_cfg, crop_min, crop_max, offset_mm, protected_dim_ids)
             created_total += created
 
         if created_total:
@@ -1630,16 +2264,81 @@ class AutoDatumWindow(forms.WPFWindow):
         self.level_left_zero = False
         self.offset_mm = 12.0
         self.section_offset_mm = 12.0
+        self.row_cfg = {}
         self.is_cancelled = True
-        
+        self._line_snap_mm = 8.0
+        self._last_auto_offset_text = None
+        try:
+            snap = get_dimension_line_snap_paper_distance() * 304.8
+            if snap and snap > 0:
+                self._line_snap_mm = snap
+        except Exception:
+            pass
+        snap_text = self._fmt_number(self._line_snap_mm)
+        try:
+            for idx in (1, 2, 3, 4):
+                getattr(self, "txtRow%d" % idx).Text = snap_text
+        except Exception:
+            pass
+        try:
+            for idx in (1, 2, 3, 4):
+                cb = getattr(self, "chkRow%d" % idx)
+                cb.Checked += self._on_row_setting_changed
+                cb.Unchecked += self._on_row_setting_changed
+                getattr(self, "txtRow%d" % idx).TextChanged += self._on_row_setting_changed
+        except Exception:
+            pass
+        self._update_default_offset(True)
+
+    def _fmt_number(self, value):
+        s = "{:.2f}".format(value)
+        s = s.rstrip("0").rstrip(".")
+        return s if s else "0"
+
+    def _parse_row_spacing(self, row_index):
+        try:
+            txt = getattr(self, "txtRow%d" % row_index).Text
+            return float(txt.strip().replace(",", "."))
+        except Exception:
+            return None
+
+    def _compute_ticked_rows_sum(self):
+        total = 0.0
+        try:
+            for idx in (1, 2, 3, 4):
+                cb = getattr(self, "chkRow%d" % idx)
+                if cb.IsChecked == True:
+                    val = self._parse_row_spacing(idx)
+                    if val is not None and val > 0:
+                        total += val
+        except Exception:
+            pass
+        return total
+
+    def _update_default_offset(self, force=False):
+        try:
+            total = self._compute_ticked_rows_sum()
+            if total <= 0:
+                total = 12.0
+            new_text = self._fmt_number(total)
+            current = self.txtOffset.Text.strip()
+            if force or not current or current == self._last_auto_offset_text:
+                self.txtOffset.Text = new_text
+                self._last_auto_offset_text = new_text
+        except Exception:
+            pass
+
+    def _on_row_setting_changed(self, sender, e):
+        self._update_default_offset(False)
+
     def btnRun_Click(self, sender, e):
         try:
             offset_mm = float(self.txtOffset.Text.strip().replace(",", "."))
         except:
-            forms.alert("Khoảng cách Offset Grid/Level không hợp lệ, vui lòng nhập số (mm).", title="Auto Datum")
+            forms.alert("Độ thừa Grid so với CropBox không hợp lệ, vui lòng nhập số (mm).", title="Auto Datum")
             return
         if offset_mm < 0:
-            forms.alert("Khoảng cách Offset Grid/Level phải >= 0.", title="Auto Datum")
+            forms.alert("Độ thừa Grid so với CropBox phải >= 0.", title="Auto Datum")
             return
 
         run_section = self.chkSection.IsChecked == True
@@ -1654,8 +2353,20 @@ class AutoDatumWindow(forms.WPFWindow):
                 forms.alert("Khoảng cách Extension Section phải >= 0.", title="Auto Datum")
                 return
 
+        row_cfg = {}
+        for idx in (1, 2, 3, 4):
+            enabled = getattr(self, "chkRow%d" % idx).IsChecked == True
+            spacing = self._parse_row_spacing(idx)
+            if spacing is None or spacing <= 0:
+                if enabled:
+                    forms.alert("Khoảng cách hàng Dim {} không hợp lệ, vui lòng nhập số > 0 (mm).".format(idx), title="Auto Datum")
+                    return
+                spacing = self._line_snap_mm
+            row_cfg[idx] = {"enabled": enabled, "spacing_mm": spacing}
+
         self.offset_mm = offset_mm
         self.section_offset_mm = section_offset_mm
+        self.row_cfg = row_cfg
         self.run_grid = self.chkGrid.IsChecked == True
         self.run_level = self.chkLevel.IsChecked == True
         self.run_section = run_section
@@ -1684,6 +2395,7 @@ def main():
         level_left_zero = window.level_left_zero
         offset_mm = window.offset_mm
         section_offset_mm = window.section_offset_mm
+        row_cfg = window.row_cfg
 
         # Execute sequentially
         if run_grid:
@@ -1693,7 +2405,7 @@ def main():
         if run_section:
             run_section_extent(section_offset_mm, grid_top_zero, level_left_zero)
         if run_dim:
-            run_quick_dim(offset_mm)
+            run_quick_dim(offset_mm, row_cfg)
             
         uidoc.RefreshActiveView()
     except:
