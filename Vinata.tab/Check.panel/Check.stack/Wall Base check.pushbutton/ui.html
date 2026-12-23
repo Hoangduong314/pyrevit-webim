@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Wall Base Check Report</title>
+    <style>
+        body { margin: 0; padding: 20px; font-family: "Segoe UI", Tahoma, sans-serif; background: #0f1720; color: #e5eef5; }
+        .header { display: flex; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+        .title { font-size: 28px; font-weight: 700; }
+        .sub { color: #8ea3b5; margin-top: 6px; }
+        .stats { display: flex; gap: 12px; }
+        .stat { min-width: 140px; padding: 12px 14px; border: 1px solid #2f4354; border-radius: 12px; background: #16212c; }
+        .stat .label { font-size: 12px; color: #8ea3b5; text-transform: uppercase; }
+        .stat .value { margin-top: 4px; font-size: 24px; font-weight: 700; }
+        .toolbar { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 14px; padding: 14px; border: 1px solid #2f4354; border-radius: 14px; background: #16212c; }
+        .note { color: #8ea3b5; line-height: 1.4; }
+        input { width: 320px; max-width: 100%; padding: 11px 12px; border: 1px solid #2f4354; border-radius: 10px; background: #1c2a37; color: #e5eef5; outline: none; }
+        input:focus { border-color: #2da4ff; }
+        .table-wrap { border: 1px solid #2f4354; border-radius: 16px; overflow: hidden; background: #16212c; }
+        .scroll { max-height: calc(100vh - 220px); overflow: auto; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 14px 16px; border-bottom: 1px solid #2f4354; text-align: left; }
+        thead th { position: sticky; top: 0; background: #1c2a37; color: #8ad1ff; text-transform: uppercase; font-size: 12px; letter-spacing: 0.06em; }
+        tbody tr { cursor: pointer; }
+        tbody tr:hover { background: rgba(45, 164, 255, 0.08); }
+        tbody tr.selected { background: rgba(45, 164, 255, 0.16); }
+        .mono { font-family: Consolas, "Courier New", monospace; }
+        .actions { display: flex; justify-content: flex-end; gap: 8px; }
+        button { padding: 9px 12px; border: 1px solid transparent; border-radius: 10px; font-weight: 600; cursor: pointer; color: white; }
+        .secondary { background: #2a3a48; border-color: #345063; }
+        .primary { background: #0f8fe8; border-color: #47b0ff; }
+        .empty { padding: 36px 20px; text-align: center; color: #8ea3b5; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div>
+            <div class="title">Wall Base Check</div>
+            <div class="sub">Bang HTML thong ke cac tuong co khe ho duoi chan. Chon dong de select, bam <strong>Section Box</strong> de cat view theo ID.</div>
+        </div>
+        <div class="stats">
+            <div class="stat">
+                <div class="label">Walls with gaps</div>
+                <div class="value" id="gapCount">0</div>
+            </div>
+            <div class="stat">
+                <div class="label">Skipped walls</div>
+                <div class="value" id="skippedCount">0</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toolbar">
+        <div class="note">Click vao mot dong de locate trong Revit. Nut <strong>Section Box</strong> se crop quanh tuong duoc chon.</div>
+        <input id="searchBox" type="search" placeholder="Loc theo ID, ten tuong, kieu tuong...">
+    </div>
+
+    <div class="table-wrap">
+        <div class="scroll">
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width: 70px;">#</th>
+                        <th style="width: 140px;">Wall ID</th>
+                        <th>Ten tuong</th>
+                        <th>Kieu tuong</th>
+                        <th style="width: 220px; text-align: right;">Tac vu</th>
+                    </tr>
+                </thead>
+                <tbody id="tableBody"></tbody>
+            </table>
+            <div class="empty" id="emptyState" style="display:none;">Khong co tuong nao khop bo loc hien tai.</div>
+        </div>
+    </div>
+
+    <script>
+        let reportRows = [];
+        let selectedWallId = null;
+
+        function sendToPython(action, payload) {
+            const message = Object.assign({ action: action }, payload || {});
+            if (window.chrome && window.chrome.webview) {
+                window.chrome.webview.postMessage(message);
+            }
+        }
+
+        function setSelectedRow(wallId) {
+            selectedWallId = wallId;
+            const rows = document.querySelectorAll("#tableBody tr");
+            for (let i = 0; i < rows.length; i += 1) {
+                rows[i].classList.toggle("selected", rows[i].dataset.wallId === String(wallId));
+            }
+        }
+
+        function handleRowClick(item) {
+            setSelectedRow(item.wallId);
+            sendToPython("select_wall", { wall_id: item.wallId });
+        }
+
+        function createButton(label, className, onClick) {
+            const button = document.createElement("button");
+            button.className = className;
+            button.textContent = label;
+            button.addEventListener("click", function (event) {
+                event.stopPropagation();
+                onClick();
+            });
+            return button;
+        }
+
+        function renderRows(rows) {
+            const tbody = document.getElementById("tableBody");
+            const emptyState = document.getElementById("emptyState");
+            tbody.innerHTML = "";
+
+            if (!rows.length) {
+                emptyState.style.display = "block";
+                return;
+            }
+
+            emptyState.style.display = "none";
+
+            rows.forEach(function (item) {
+                const tr = document.createElement("tr");
+                tr.dataset.wallId = item.wallId;
+                tr.addEventListener("click", function () {
+                    handleRowClick(item);
+                });
+
+                const indexTd = document.createElement("td");
+                indexTd.textContent = item.index;
+                tr.appendChild(indexTd);
+
+                const idTd = document.createElement("td");
+                idTd.className = "mono";
+                idTd.textContent = item.wallId;
+                tr.appendChild(idTd);
+
+                const nameTd = document.createElement("td");
+                nameTd.textContent = item.wallName || "";
+                tr.appendChild(nameTd);
+
+                const typeTd = document.createElement("td");
+                typeTd.textContent = item.typeName || "";
+                tr.appendChild(typeTd);
+
+                const actionTd = document.createElement("td");
+                const actions = document.createElement("div");
+                actions.className = "actions";
+                actions.appendChild(createButton("Select", "secondary", function () {
+                    handleRowClick(item);
+                }));
+                actions.appendChild(createButton("Section Box", "primary", function () {
+                    setSelectedRow(item.wallId);
+                    sendToPython("section_box", { wall_id: item.wallId });
+                }));
+                actionTd.appendChild(actions);
+                tr.appendChild(actionTd);
+
+                tbody.appendChild(tr);
+            });
+
+            if (selectedWallId !== null) {
+                setSelectedRow(selectedWallId);
+            }
+        }
+
+        function applyFilter() {
+            const keyword = document.getElementById("searchBox").value.trim().toLowerCase();
+            if (!keyword) {
+                renderRows(reportRows);
+                return;
+            }
+
+            const filtered = reportRows.filter(function (item) {
+                return String(item.wallId).toLowerCase().indexOf(keyword) !== -1
+                    || String(item.wallName || "").toLowerCase().indexOf(keyword) !== -1
+                    || String(item.typeName || "").toLowerCase().indexOf(keyword) !== -1;
+            });
+            renderRows(filtered);
+        }
+
+        function renderReport(payload) {
+            const summary = payload.summary || {};
+            reportRows = payload.rows || [];
+            document.getElementById("gapCount").textContent = summary.count || 0;
+            document.getElementById("skippedCount").textContent = summary.skipped_count || 0;
+            renderRows(reportRows);
+        }
+
+        window.onload = function () {
+            document.getElementById("searchBox").addEventListener("input", applyFilter);
+            sendToPython("ui_ready", {});
+        };
+    </script>
+</body>
+</html>

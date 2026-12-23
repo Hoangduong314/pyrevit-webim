@@ -1,0 +1,64 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Auto Create Filters" Height="620" Width="500" WindowStartupLocation="CenterScreen">
+    <Grid Margin="15">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Text="Saved Filter Groups:" Grid.Row="0" Margin="0,0,0,5" FontWeight="Bold"/>
+        <Grid Grid.Row="1" Margin="0,0,0,15">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <ComboBox x:Name="comboSavedGroups" Grid.Column="0" Margin="0,0,5,0" Height="26" SelectionChanged="saved_group_changed"/>
+            <Button x:Name="btnSaveGroup" Content="Save Current" Grid.Column="1" Width="80" Margin="0,0,5,0" Click="save_group"/>
+            <Button x:Name="btnDeleteGroup" Content="Delete" Grid.Column="2" Width="60" Click="delete_group"/>
+        </Grid>
+        
+        <TextBlock Text="Select Category:" Grid.Row="2" Margin="0,0,0,5" FontWeight="Bold"/>
+        <ComboBox x:Name="comboCategory" Grid.Row="3" Margin="0,0,0,15" SelectionChanged="category_changed" Height="26"/>
+        
+        <TextBlock Text="Select Parameter 1:" Grid.Row="4" Margin="0,0,0,5" FontWeight="Bold"/>
+        <ComboBox x:Name="comboParameter" Grid.Row="5" Margin="0,0,0,15" SelectionChanged="parameter_changed" Height="26"/>
+
+        <TextBlock Text="Select Parameter 2 (Optional):" Grid.Row="6" Margin="0,0,0,5" FontWeight="Bold"/>
+        <ComboBox x:Name="comboParameter2" Grid.Row="7" Margin="0,0,0,15" SelectionChanged="parameter_changed" Height="26"/>
+
+        <TextBlock Text="Filter Preview (Double-click a row to edit color):" Grid.Row="8" Margin="0,0,0,5" FontWeight="Bold"/>
+        <ListView x:Name="listPreview" Grid.Row="9" Margin="0,0,0,15" MouseDoubleClick="preview_double_clicked">
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn Header="Filter Name" DisplayMemberBinding="{Binding FilterName}" Width="160"/>
+                    <GridViewColumn Header="Param 1" DisplayMemberBinding="{Binding Param1Value}" Width="80"/>
+                    <GridViewColumn Header="Param 2" DisplayMemberBinding="{Binding Param2Value}" Width="80"/>
+                    <GridViewColumn Header="Color" Width="60">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border Width="30" Height="15" Background="{Binding ColorBrush}" BorderBrush="Black" BorderThickness="1"/>
+                            </DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn Header="RGB" DisplayMemberBinding="{Binding RGBText}" Width="80"/>
+                </GridView>
+            </ListView.View>
+        </ListView>
+
+        <TextBlock Text="Note: This will automatically create filters and apply background colors." Grid.Row="10" Margin="0,0,0,15" TextWrapping="Wrap" FontStyle="Italic" Foreground="Gray"/>
+        
+        <Button x:Name="btnCreate" Content="Create &amp; Apply Filters" Grid.Row="11" Height="35" Click="create_filters" FontWeight="Bold"/>
+    </Grid>
+</Window>

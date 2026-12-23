@@ -1,0 +1,197 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Rải cọc theo đường bao CAD"
+        Height="790" Width="580"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="CanResize"
+        ShowInTaskbar="False">
+    <Window.Resources>
+        <Style TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+        </Style>
+        <Style TargetType="ComboBox">
+            <Setter Property="Margin" Value="0,3,0,3"/>
+            <Setter Property="Height" Value="24"/>
+        </Style>
+        <Style TargetType="GroupBox">
+            <Setter Property="Margin" Value="0,0,0,10"/>
+            <Setter Property="Padding" Value="8"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="#FFF3F6FA" BorderBrush="#FFBFD0E0"
+                BorderThickness="1" Padding="10" Margin="0,0,0,10">
+            <TextBlock x:Name="tbInfo" TextWrapping="Wrap" Margin="0"/>
+        </Border>
+
+        <GroupBox Grid.Row="1" Header="  Phân loại đường bao tìm được trên layer  "
+                  Margin="0,0,0,10" Padding="8">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="200"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" TextWrapping="Wrap" FontSize="11" Foreground="#FF666666"
+                           Margin="0,0,0,6"
+                           Text="Kiểm tra bảng dưới đây trước khi rải: nếu có kích thước lạ (thường chỉ 1-2 cái) thì đó nhiều khả năng không phải cọc — bỏ tick dòng đó để không rải."/>
+
+                <ListView Grid.Row="1" x:Name="lvGroups" BorderBrush="#FFBFD0E0"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Width="36">
+                                <GridViewColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <CheckBox IsChecked="{Binding checked, Mode=TwoWay}"
+                                                  HorizontalAlignment="Center"/>
+                                    </DataTemplate>
+                                </GridViewColumn.CellTemplate>
+                            </GridViewColumn>
+                            <GridViewColumn Header="Dạng" Width="90"
+                                            DisplayMemberBinding="{Binding kind_text}"/>
+                            <GridViewColumn Header="Kích thước (mm)" Width="170"
+                                            DisplayMemberBinding="{Binding size_text}"/>
+                            <GridViewColumn Header="Số lượng" Width="80"
+                                            DisplayMemberBinding="{Binding count}"/>
+                            <GridViewColumn Header="Ghi chú" Width="120"
+                                            DisplayMemberBinding="{Binding note_text}"/>
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+
+                <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,6,0,0">
+                    <Button x:Name="btnCheckAll" Content="Chọn tất cả" Width="100" Height="24"
+                            Margin="0,0,6,0" Click="on_check_all"/>
+                    <Button x:Name="btnUncheckAll" Content="Bỏ chọn tất cả" Width="110" Height="24"
+                            Margin="0,0,6,0" Click="on_uncheck_all"/>
+                    <TextBlock x:Name="tbGroupTotal" VerticalAlignment="Center"
+                               Foreground="#FF1A5FB4"/>
+                </StackPanel>
+            </Grid>
+        </GroupBox>
+
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+
+                <GroupBox x:Name="gbRect" Header="  Cọc cho đường bao CHỮ NHẬT  ">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Family cọc:"/>
+                        <ComboBox Grid.Row="0" Grid.Column="1" x:Name="cbRectSym"
+                                  SelectionChanged="on_rect_sym_changed"/>
+
+                        <TextBlock Grid.Row="1" Grid.Column="1" x:Name="tbRectBase"
+                                   FontSize="11" Foreground="#FF666666" TextWrapping="Wrap"
+                                   Margin="0,0,0,4"/>
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Tham số Width (cạnh ngắn):"/>
+                        <ComboBox Grid.Row="2" Grid.Column="1" x:Name="cbRectW"/>
+
+                        <TextBlock Grid.Row="3" Grid.Column="0"
+                                   Text="Tham số Length (cạnh dài):"
+                                   ToolTip="Family cọc vuông chỉ có 1 thông số kích thước thì chọn &quot;Không dùng&quot; — tool sẽ gán theo cạnh lớn hơn của đường bao."/>
+                        <ComboBox Grid.Row="3" Grid.Column="1" x:Name="cbRectL"/>
+
+                        <CheckBox Grid.Row="4" Grid.Column="1" x:Name="chkSwap" Margin="0,6,0,0"
+                                  Content="Đảo trục: Width nằm theo phương Y của family"/>
+                    </Grid>
+                </GroupBox>
+
+                <GroupBox x:Name="gbCirc" Header="  Cọc cho đường bao TRÒN  ">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Family cọc:"/>
+                        <ComboBox Grid.Row="0" Grid.Column="1" x:Name="cbCircSym"
+                                  SelectionChanged="on_circ_sym_changed"/>
+
+                        <TextBlock Grid.Row="1" Grid.Column="1" x:Name="tbCircBase"
+                                   FontSize="11" Foreground="#FF666666" TextWrapping="Wrap"
+                                   Margin="0,0,0,4"/>
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Tham số kích thước:"/>
+                        <ComboBox Grid.Row="2" Grid.Column="1" x:Name="cbCircD"/>
+
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="Giá trị gán:"/>
+                        <ComboBox Grid.Row="3" Grid.Column="1" x:Name="cbCircMode"/>
+                    </Grid>
+                </GroupBox>
+
+                <GroupBox Header="  Tùy chọn chung  ">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="150"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="Level đặt cọc:"/>
+                        <ComboBox Grid.Row="0" Grid.Column="1" x:Name="cbLevel"/>
+
+                        <CheckBox Grid.Row="1" Grid.Column="1" x:Name="chkDefaultLevel"
+                                  Margin="0,2,0,6"
+                                  Content="Ghi nhớ Level này làm mặc định cho lần sau"/>
+
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="Làm tròn kích thước:"/>
+                        <ComboBox Grid.Row="2" Grid.Column="1" x:Name="cbRound"/>
+
+                        <CheckBox Grid.Row="3" Grid.Column="1" x:Name="chkRotate" Margin="0,6,0,0"
+                                  IsChecked="True"
+                                  Content="Xoay cọc theo góc nghiêng của đường bao"/>
+
+                        <CheckBox Grid.Row="4" Grid.Column="1" x:Name="chkSelect" Margin="0,4,0,0"
+                                  IsChecked="True"
+                                  Content="Chọn (select) các cọc vừa tạo sau khi xong"/>
+                    </Grid>
+                </GroupBox>
+
+                <TextBlock TextWrapping="Wrap" Foreground="#FF666666" FontSize="11"
+                           Text="Bạn chỉ chọn FAMILY — Type cọc do tool tự tạo. Mỗi kích thước đọc được từ CAD sẽ sinh ra một Type riêng (Duplicate từ Type mẫu của family, đặt tên theo kích thước). Type sẵn có của family không bị sửa; nếu family đã có Type đúng kích thước đó thì dùng lại để khỏi tạo trùng."/>
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button x:Name="btnCancel" Content="Hủy" Width="90" Height="28"
+                    Margin="0,0,8,0" Click="on_cancel"/>
+            <Button x:Name="btnOk" Content="Rải cọc" Width="110" Height="28"
+                    IsDefault="True" Click="on_ok"/>
+        </StackPanel>
+    </Grid>
+</Window>

@@ -1,0 +1,345 @@
+{
+    "Wall": {
+        "Filters": [
+            {
+                "val1_str": "(empty)", 
+                "val2_str": "(empty)", 
+                "val2": "(empty)", 
+                "stype2": 3, 
+                "color": [
+                    235, 
+                    170, 
+                    170
+                ], 
+                "stype1": 3, 
+                "val1": "(empty)", 
+                "name": "Walls - VNT.TypeMark - (empty) & VNT.TypeNumber - (empty)"
+            }, 
+            {
+                "val1_str": "AW", 
+                "val2_str": "01", 
+                "val2": "01", 
+                "stype2": 3, 
+                "color": [
+                    170, 
+                    200, 
+                    245
+                ], 
+                "stype1": 3, 
+                "val1": "AW", 
+                "name": "Walls - VNT.TypeMark - AW & VNT.TypeNumber - 01"
+            }, 
+            {
+                "val1_str": "BR", 
+                "val2_str": "01", 
+                "val2": "01", 
+                "stype2": 3, 
+                "color": [
+                    185, 
+                    220, 
+                    160
+                ], 
+                "stype1": 3, 
+                "val1": "BR", 
+                "name": "Walls - VNT.TypeMark - BR & VNT.TypeNumber - 01"
+            }, 
+            {
+                "val1_str": "BR", 
+                "val2_str": "02", 
+                "val2": "02", 
+                "stype2": 3, 
+                "color": [
+                    210, 
+                    180, 
+                    240
+                ], 
+                "stype1": 3, 
+                "val1": "BR", 
+                "name": "Walls - VNT.TypeMark - BR & VNT.TypeNumber - 02"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "01", 
+                "val2": "01", 
+                "stype2": 3, 
+                "color": [
+                    50, 
+                    170, 
+                    150
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 01"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "01a", 
+                "val2": "01a", 
+                "stype2": 3, 
+                "color": [
+                    200, 
+                    60, 
+                    150
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 01a"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "02", 
+                "val2": "02", 
+                "stype2": 3, 
+                "color": [
+                    200, 
+                    200, 
+                    80
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 02"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "03", 
+                "val2": "03", 
+                "stype2": 3, 
+                "color": [
+                    230, 
+                    90, 
+                    20
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 03"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "04", 
+                "val2": "04", 
+                "stype2": 3, 
+                "color": [
+                    250, 
+                    250, 
+                    150
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 04"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "05", 
+                "val2": "05", 
+                "stype2": 3, 
+                "color": [
+                    210, 
+                    210, 
+                    210
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 05"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "06", 
+                "val2": "06", 
+                "stype2": 3, 
+                "color": [
+                    0, 
+                    255, 
+                    255
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 06"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "07", 
+                "val2": "07", 
+                "stype2": 3, 
+                "color": [
+                    50, 
+                    110, 
+                    210
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 07"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "08", 
+                "val2": "08", 
+                "stype2": 3, 
+                "color": [
+                    50, 
+                    150, 
+                    70
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 08"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "09", 
+                "val2": "09", 
+                "stype2": 3, 
+                "color": [
+                    130, 
+                    70, 
+                    210
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 09"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "10", 
+                "val2": "10", 
+                "stype2": 3, 
+                "color": [
+                    20, 
+                    50, 
+                    130
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 10"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "11", 
+                "val2": "11", 
+                "stype2": 3, 
+                "color": [
+                    0, 
+                    255, 
+                    0
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 11"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "12", 
+                "val2": "12", 
+                "stype2": 3, 
+                "color": [
+                    140, 
+                    70, 
+                    20
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 12"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "13", 
+                "val2": "13", 
+                "stype2": 3, 
+                "color": [
+                    226, 
+                    213, 
+                    37
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 13"
+            }, 
+            {
+                "val1_str": "CB", 
+                "val2_str": "14", 
+                "val2": "14", 
+                "stype2": 3, 
+                "color": [
+                    245, 
+                    181, 
+                    135
+                ], 
+                "stype1": 3, 
+                "val1": "CB", 
+                "name": "Walls - VNT.TypeMark - CB & VNT.TypeNumber - 14"
+            }, 
+            {
+                "val1_str": "GB", 
+                "val2_str": "01", 
+                "val2": "01", 
+                "stype2": 3, 
+                "color": [
+                    189, 
+                    183, 
+                    206
+                ], 
+                "stype1": 3, 
+                "val1": "GB", 
+                "name": "Walls - VNT.TypeMark - GB & VNT.TypeNumber - 01"
+            }, 
+            {
+                "val1_str": "GZ", 
+                "val2_str": "01", 
+                "val2": "01", 
+                "stype2": 3, 
+                "color": [
+                    69, 
+                    113, 
+                    179
+                ], 
+                "stype1": 3, 
+                "val1": "GZ", 
+                "name": "Walls - VNT.TypeMark - GZ & VNT.TypeNumber - 01"
+            }, 
+            {
+                "val1_str": "MW", 
+                "val2_str": "01", 
+                "val2": "01", 
+                "stype2": 3, 
+                "color": [
+                    19, 
+                    137, 
+                    76
+                ], 
+                "stype1": 3, 
+                "val1": "MW", 
+                "name": "Walls - VNT.TypeMark - MW & VNT.TypeNumber - 01"
+            }, 
+            {
+                "val1_str": "W1", 
+                "val2_str": "01", 
+                "val2": "01", 
+                "stype2": 3, 
+                "color": [
+                    43, 
+                    182, 
+                    75
+                ], 
+                "stype1": 3, 
+                "val1": "W1", 
+                "name": "Walls - VNT.TypeMark - W1 & VNT.TypeNumber - 01"
+            }, 
+            {
+                "val1_str": "WF2", 
+                "val2_str": "01", 
+                "val2": "01", 
+                "stype2": 3, 
+                "color": [
+                    223, 
+                    197, 
+                    138
+                ], 
+                "stype1": 3, 
+                "val1": "WF2", 
+                "name": "Walls - VNT.TypeMark - WF2 & VNT.TypeNumber - 01"
+            }
+        ], 
+        "Category": "Walls", 
+        "Param2": "VNT.TypeNumber", 
+        "Param1": "VNT.TypeMark"
+    }
+}
