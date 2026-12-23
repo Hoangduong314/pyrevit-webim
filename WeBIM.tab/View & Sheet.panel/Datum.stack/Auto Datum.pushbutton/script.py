@@ -4,8 +4,8 @@ __doc__ = """
 AUTO DATUM:
 - Integrates Grid Extent, Level Extent, and Quick Dim into a single tool.
 """
-from pyrevit import revit, DB, forms
-logger = __import__('pyrevit').script.get_logger()
+from pyrevit import revit, DB, forms, script
+logger = script.get_logger()
 
 
 def report_error(msg):
