@@ -1065,17 +1065,6 @@ def _is_dimension_valid_for_other_view(dimension, view, crop_transform, crop_min
         pass
     return False
 
-DIM_TAG_COMMENT = u"BVP-AutoDatum"
-
-def _is_tagged_auto_dimension(dimension):
-    try:
-        p = dimension.get_Parameter(DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
-        if p is not None and p.AsString() == DIM_TAG_COMMENT:
-            return True
-    except Exception:
-        pass
-    return False
-
 def delete_existing_datum_dimensions(view, datum_ids, crop_transform=None, crop_min=None, crop_max=None, protected_dim_ids=None):
     deleted_ids = []
     collector = DB.FilteredElementCollector(doc, view.Id).OfClass(DB.Dimension).WhereElementIsNotElementType()
@@ -1083,7 +1072,7 @@ def delete_existing_datum_dimensions(view, datum_ids, crop_transform=None, crop_
         dim_key = get_id_value(dimension.Id)
         if protected_dim_ids and dim_key in protected_dim_ids:
             continue
-        if _is_tagged_auto_dimension(dimension) or is_datum_dimension(dimension, datum_ids):
+        if is_datum_dimension(dimension, datum_ids):
             if _is_dimension_valid_for_other_view(dimension, view, crop_transform, crop_min, crop_max):
                 continue
             deleted_ids.append(dimension.Id)
@@ -1275,14 +1264,6 @@ def create_dimension_pair(view, items, axis, detail_offset, total_offset, label,
     if errors: return created, " | ".join(errors)
     return created, "{}: ok ({})".format(label, len(items))
 
-def _tag_dimension(dimension):
-    try:
-        p = dimension.get_Parameter(DB.BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)
-        if p is not None and not p.IsReadOnly:
-            p.Set(DIM_TAG_COMMENT)
-    except Exception:
-        pass
-
 def _normalize_row_cfg(row_cfg, view):
     line_snap_mm = 8.0
     try:
@@ -1382,7 +1363,6 @@ def _create_row_dim(view, items, axis, line_coord, crop_transform, protected_dim
                 dim = _try_create_dim_with_z_candidates(view, start_xy, end_xy, z_candidates, crop_transform, make_reference_array(items))
     if dim is None:
         return None, "{}: failed".format(label)
-    _tag_dimension(dim)
     if protected_dim_ids is not None:
         protected_dim_ids.add(get_id_value(dim.Id))
     return dim, "{}: ok".format(label)
@@ -1815,27 +1795,56 @@ def _choose_axis_side(axis, center_items, face_items, crop_min, crop_max):
         d_max = abs(crop_max.X - avg)
     return default_pair[0] if d_min <= d_max else default_pair[1]
 
+def _row_dim_exists(view, axis, line_coord, crop_transform):
+    tol = mm_to_ft(0.5 * view.Scale)
+    try:
+        collector = DB.FilteredElementCollector(doc, view.Id).OfClass(DB.Dimension).WhereElementIsNotElementType()
+        for dimension in collector:
+            try:
+                curve = dimension.Curve
+                if curve is None:
+                    continue
+                loc_dir = crop_transform.Inverse.OfVector(curve.Direction)
+                pt = to_view_cs(curve.Origin, crop_transform)
+                if axis == "horizontal":
+                    if abs(loc_dir.X) >= abs(loc_dir.Y) and abs(pt.Y - line_coord) <= tol:
+                        return True
+                else:
+                    if abs(loc_dir.Y) >= abs(loc_dir.X) and abs(pt.X - line_coord) <= tol:
+                        return True
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return False
+
 def _create_feature_rows_for_axis(view, axis, base, side, cfg, offsets, center_items, width_items, crop_transform, protected_dim_ids, label):
     created = 0
     notes = []
     if cfg[3]["enabled"] and center_items:
         coord3 = _side_line_coord(base, offsets[3], axis, side)
-        items3 = []
-        for it in center_items:
-            c = it.copy()
-            if c.get("kind") == "wall_center":
-                c["sort_value"] = _wall_center_sort_at_line(c, axis, coord3)
-            items3.append(c)
-        dim, msg = _create_row_dim(view, items3, axis, coord3, crop_transform, protected_dim_ids, label + " row3")
-        notes.append(msg)
-        if dim is not None:
-            created += 1
+        if _row_dim_exists(view, axis, coord3, crop_transform):
+            notes.append("{} row3: kept existing".format(label))
+        else:
+            items3 = []
+            for it in center_items:
+                c = it.copy()
+                if c.get("kind") == "wall_center":
+                    c["sort_value"] = _wall_center_sort_at_line(c, axis, coord3)
+                items3.append(c)
+            dim, msg = _create_row_dim(view, items3, axis, coord3, crop_transform, protected_dim_ids, label + " row3")
+            notes.append(msg)
+            if dim is not None:
+                created += 1
     if cfg[4]["enabled"] and width_items:
         coord4 = _side_line_coord(base, offsets[4], axis, side)
-        dim, msg = _create_row_dim(view, width_items, axis, coord4, crop_transform, protected_dim_ids, label + " row4")
-        notes.append(msg)
-        if dim is not None:
-            created += 1
+        if _row_dim_exists(view, axis, coord4, crop_transform):
+            notes.append("{} row4: kept existing".format(label))
+        else:
+            dim, msg = _create_row_dim(view, width_items, axis, coord4, crop_transform, protected_dim_ids, label + " row4")
+            notes.append(msg)
+            if dim is not None:
+                created += 1
     return created, notes
 
 def create_plan_dimensions(view, crop_transform, row_cfg, crop_min=None, crop_max=None, offset_mm=12.0, protected_dim_ids=None):
