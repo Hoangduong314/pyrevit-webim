@@ -54,12 +54,6 @@ from System.Windows.Forms import Screen
 from pyrevit import framework, forms, script
 from pyrevit.framework import Windows, Input
 
-try:
-    import clr as _clr
-    _clr.AddReference("WindowsBase")
-    from System.Windows.Threading import DispatcherTimer
-except Exception:
-    DispatcherTimer = None
 
 try:
     unicode
@@ -82,6 +76,21 @@ SEARCH_DEBOUNCE_MS = 120
 DOC_SCAN_DELAY_MS = 80
 
 logger = script.get_logger()
+
+ERROR_LOG = os.path.join(os.environ.get('APPDATA', ''), 'pyRevit', 'command_palette_error.log')
+
+
+def log_error(text):
+    """Ghi lỗi ra file để đọc lại khi Revit/ironpython nuốt traceback."""
+    try:
+        with open(ERROR_LOG, "a") as f:
+            try:
+                f.write(to_unicode(text) + u"\n")
+            except Exception:
+                f.write(str(text) + "\n")
+    except Exception:
+        pass
+
 
 
 def to_unicode(s):
@@ -508,7 +517,7 @@ def load_command_items(uiapp):
 
 
 def load_document_items(uiapp):
-    """Quét View/Sheet của tài liệu đang mở (chạy SAU khi cửa sổ palette hiện ra)."""
+    """Quét View/Sheet của tài liệu đang mở — gọi trong API context lúc mở palette."""
     items = []
     VIEW_BG, VIEW_FG = "#064E3B", "#6EE7B7"
     SHEET_BG, SHEET_FG = "#581C87", "#D8B4FE"
@@ -596,10 +605,19 @@ class CommandPaletteWindow(forms.WPFWindow):
     def __init__(self, xaml_file, uiapp):
         forms.WPFWindow.__init__(self, xaml_file)
         self.uiapp = uiapp
-        self.all_items = []      # nạp NỀN sau khi cửa sổ đã hiện (xem Window_Loaded)
+        # Nạp đồng bộ ngay trong API context: gọi Revit API (collector) từ
+        # Dispatcher callback làm Revit bung, nên KHÔNG defer nữa.
+        self.all_items = []
+        try:
+            self.all_items = load_command_items(uiapp)
+        except Exception as ex:
+            log_error(u"load_command_items: {}".format(ex))
+        try:
+            self.all_items.extend(load_document_items(uiapp))
+        except Exception as ex:
+            log_error(u"load_document_items: {}".format(ex))
         self.selected_item = None
         self.active_tab = "ALL"  # "ALL", "TOOL", "VIEW", "SHEET"
-        self._doc_loaded = False
 
         # Gắn TOÀN BỘ sự kiện trong Python sau khi load XAML thành công.
         # Tuyệt đối không khai báo event handler trong ui.xaml: trình nạp XAML của
@@ -626,15 +644,6 @@ class CommandPaletteWindow(forms.WPFWindow):
         self.apply_filter()
         self.SearchBox.Focus()
 
-        # Debounce timer cho tìm kiếm (tránh filter từng ký tự)
-        self._debounce_timer = None
-        if DispatcherTimer is not None:
-            try:
-                self._debounce_timer = DispatcherTimer()
-                self._debounce_timer.Interval = System.TimeSpan.FromMilliseconds(SEARCH_DEBOUNCE_MS)
-                self._debounce_timer.Tick += self._on_debounce_tick
-            except Exception:
-                self._debounce_timer = None
 
     def _px_to_dip(self, x_px, y_px):
         """Đổi tọa độ pixel (WinForms Screen) sang DIP của WPF cho màn hình DPI cao.
@@ -673,33 +682,14 @@ class CommandPaletteWindow(forms.WPFWindow):
 
     def Window_Loaded(self, sender, args):
         """Khi cửa sổ hoàn tất render, bảo đảm vị trí chuẩn xác trên màn hình Revit."""
-        self.set_bottom_position()
-        self.SearchBox.Focus()
-        # Nạp dữ liệu NỀN sau khi cửa sổ đã hiện (cache lệnh rồi quét
-        # View/Sheet): palette mở tức thì, không chặn UI thread của Revit.
-        System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
-            System.Windows.Threading.DispatcherPriority.ApplicationIdle,
-            System.Windows.Threading.DispatcherOperationCallback(self._load_items),
-            None)
-
-    def _load_items(self, _args=None):
-        """Nạp NỀN catalog lệnh (cache) rồi quét View/Sheet, sau đó lọc lại."""
         try:
-            self.all_items = load_command_items(self.uiapp)
-            self._doc_loaded = True
-        except Exception:
-            self.all_items = []
-        try:
-            self.all_items.extend(load_document_items(self.uiapp))
+            self.set_bottom_position()
         except Exception:
             pass
         try:
-            self.items_by_key = {it.UniqueKey: it for it in self.all_items}
-            self.apply_filter()
+            self.SearchBox.Focus()
         except Exception:
             pass
-        return None
-
 
     def update_results(self, items):
         """Cập nhật danh sách và tự động chọn dòng DƯỚI CÙNG (cái mới nhất / ưu tiên nhất)."""
@@ -908,25 +898,8 @@ class CommandPaletteWindow(forms.WPFWindow):
             pass
 
     def SearchBox_TextChanged(self, sender, args):
-        # Debounce 120ms: gõ nhanh không bị vú rồi tính filter từng ký tự
-        if self._debounce_timer is None:
-            self.apply_filter()
-            return
-        try:
-            self._debounce_timer.Stop()
-            self._debounce_timer.Start()
-        except Exception:
-            self.apply_filter()
-
-    def _on_debounce_tick(self, sender, args):
-        # Dừng ĐÚNG timer đã bắn sự kiện (sender), không đụng Dispatcher.
-        try:
-            sender.Stop()
-        except Exception:
-            try:
-                self._debounce_timer.Stop()
-            except Exception:
-                pass
+        # Lọc trực tiếp: khoá tìm kiếm đã chuẩn hoá sẵn + cache catalog nên
+        # đủ nhanh, không cần timer (timer/Dispatcher callback từng làm bung Revit).
         self.apply_filter()
 
     def Window_PreviewKeyDown(self, sender, args):
@@ -1048,6 +1021,7 @@ if __name__ == '__main__':
         main()
     except Exception as ex:
         err_detail = to_unicode(traceback.format_exc())
+        log_error(err_detail)
         try:
             forms.alert(
                 u"Lỗi trong Command Palette:\n\n{}".format(err_detail),
