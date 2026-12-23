@@ -594,11 +594,10 @@ class CommandPaletteWindow(forms.WPFWindow):
     def __init__(self, xaml_file, uiapp):
         forms.WPFWindow.__init__(self, xaml_file)
         self.uiapp = uiapp
-        # Lệnh Revit nạp ngay (catalog cache); View/Sheet quét sau ở Loaded
-        # để palette mở tức thì, không chờ collector quét model.
-        self.all_items = load_command_items(uiapp)
+        self.all_items = []      # nạp NỀN sau khi cửa sổ đã hiện (xem Window_Loaded)
         self.selected_item = None
         self.active_tab = "ALL"  # "ALL", "TOOL", "VIEW", "SHEET"
+        self._doc_loaded = False
 
         # Gắn TOÀN BỘ sự kiện trong Python sau khi load XAML thành công.
         # Tuyệt đối không khai báo event handler trong ui.xaml: trình nạp XAML của
@@ -669,24 +668,31 @@ class CommandPaletteWindow(forms.WPFWindow):
         """Khi cửa sổ hoàn tất render, bảo đảm vị trí chuẩn xác trên màn hình Revit."""
         self.set_bottom_position()
         self.SearchBox.Focus()
-        # Quét View/Sheet sau khi palette đã hiện (không chặn lần render đầu)
+        # Nạp dữ liệu NỀN sau khi cửa sổ đã hiện (cache lệnh rồi quét
+        # View/Sheet): palette mở tức thì, không chặn UI thread của Revit.
         DispatcherTimer.CurrentDispatcher.BeginInvoke(
             Windows.Threading.DispatcherPriority.ApplicationIdle,
-            System.Windows.Threading.DispatcherOperationCallback(self._load_doc_items),
+            System.Windows.Threading.DispatcherOperationCallback(self._load_items),
             None)
 
-    def _load_doc_items(self, _args=None):
-        """Nạp danh sách View/Sheet (deferred) rồi làm mới kết quả nếu đang trống."""
+    def _load_items(self, _args=None):
+        """Nạp NỀN catalog lệnh (cache) rồi quét View/Sheet, sau đó lọc lại."""
         try:
-            doc_items = load_document_items(self.uiapp)
-            if doc_items:
-                self.all_items.extend(doc_items)
-                self.items_by_key = {it.UniqueKey: it for it in self.all_items}
-                if not self.SearchBox.Text:
-                    self.apply_filter()
+            self.all_items = load_command_items(self.uiapp)
+            self._doc_loaded = True
+        except Exception:
+            self.all_items = []
+        try:
+            self.all_items.extend(load_document_items(self.uiapp))
+        except Exception:
+            pass
+        try:
+            self.items_by_key = {it.UniqueKey: it for it in self.all_items}
+            self.apply_filter()
         except Exception:
             pass
         return None
+
 
     def update_results(self, items):
         """Cập nhật danh sách và tự động chọn dòng DƯỚI CÙNG (cái mới nhất / ưu tiên nhất)."""
@@ -903,11 +909,14 @@ class CommandPaletteWindow(forms.WPFWindow):
             self.apply_filter()
 
     def _on_debounce_tick(self, sender, args):
+        # Dừng ĐÚNG timer đã bắn sự kiện (sender), không đụng Dispatcher.
         try:
-            t = DispatcherTimer.CurrentDispatcher
-            t.Stop()
+            sender.Stop()
         except Exception:
-            pass
+            try:
+                self._debounce_timer.Stop()
+            except Exception:
+                pass
         self.apply_filter()
 
     def Window_PreviewKeyDown(self, sender, args):
