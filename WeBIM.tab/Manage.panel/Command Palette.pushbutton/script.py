@@ -398,6 +398,92 @@ def _save_catalog(items, ks_file):
                   separators=(",", ":"))
 
 
+def load_all_items(uiapp):
+    """Tập hợp toàn bộ danh sách lệnh kèm Ribbon Paths & Shortcuts, cộng với Views và Sheets."""
+    items = []
+    registered_keys = set()
+
+    TOOL_BG, TOOL_FG = "#1E3A8A", "#93C5FD"
+    VIEW_BG, VIEW_FG = "#064E3B", "#6EE7B7"
+    SHEET_BG, SHEET_FG = "#581C87", "#D8B4FE"
+
+    # 1. Đọc toàn bộ lệnh từ KeyboardShortcuts.xml
+    ks_file = find_keyboard_shortcuts_file(uiapp)
+    if ks_file:
+        try:
+            tree = ET.parse(ks_file)
+            root = tree.getroot()
+            for elem in root:
+                cid = elem.attrib.get('CommandId')
+                if not cid or cid in registered_keys:
+                    continue
+
+                raw_name = elem.attrib.get('CommandName', '')
+                clean_name_str = clean_command_name(raw_name)
+                if not clean_name_str:
+                    continue
+
+                raw_shortcuts = elem.attrib.get('Shortcuts', '') or ''
+                main_sc = raw_shortcuts.split('#')[0].strip() if raw_shortcuts else ''
+
+                raw_paths = elem.attrib.get('Paths', '') or ''
+                clean_path_str = clean_ribbon_path(raw_paths)
+
+                subcat = u"Lệnh"
+                if clean_path_str:
+                    subcat = clean_path_str.split(' > ')[0].strip()
+
+                extra = VI_SYNONYMS.get(cid, u"")
+
+                items.append(CommandItem(
+                    name=clean_name_str,
+                    cat_type="TOOL",
+                    cat_label=u"⚡ Lệnh",
+                    sub_category=subcat,
+                    action_type="command_id",
+                    payload=cid,
+                    unique_key=cid,
+                    path_display=clean_path_str,
+                    shortcut=main_sc,
+                    extra_search=extra,
+                    bg_color=TOOL_BG,
+                    fg_color=TOOL_FG
+                ))
+                registered_keys.add(cid)
+        except Exception as ex:
+            logger.warning(u"Không đọc được KeyboardShortcuts.xml: {}".format(ex))
+
+    # 2. Bổ sung các lệnh PostableCommand chưa có trong Shortcuts
+    try:
+        from Autodesk.Revit.UI import PostableCommand
+        for cmd_enum in System.Enum.GetValues(PostableCommand):
+            enum_str = str(cmd_enum)
+            if enum_str in registered_keys:
+                continue
+
+            readable = re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', enum_str)
+            readable = re.sub(r'([A-Z]+)([A-Z][a-z])', r'\1 \2', readable).strip()
+
+            items.append(CommandItem(
+                name=readable,
+                cat_type="TOOL",
+                cat_label=u"⚡ Lệnh",
+                sub_category=u"Revit Command",
+                action_type="postable",
+                payload=cmd_enum,
+                unique_key=enum_str,
+                path_display=u"Ribbon Command",
+                shortcut=u"",
+                extra_search=u"",
+                bg_color=TOOL_BG,
+                fg_color=TOOL_FG
+            ))
+            registered_keys.add(enum_str)
+    except Exception as ex:
+        logger.warning(u"Không nạp được danh sách PostableCommand: {}".format(ex))
+    return items
+
+
 def load_command_items(uiapp):
     """Lệnh Revit: lấy từ cache catalog nếu còn hợp lệ, không thì dựng mới rồi lưu."""
     items = None
