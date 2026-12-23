@@ -55,9 +55,11 @@ from pyrevit import framework, forms, script
 from pyrevit.framework import Windows, Input
 
 try:
+    import clr as _clr
+    _clr.AddReference("WindowsBase")
     from System.Windows.Threading import DispatcherTimer
 except Exception:
-    from pyrevit.framework.Windows.Threading import DispatcherTimer
+    DispatcherTimer = None
 
 try:
     unicode
@@ -625,9 +627,14 @@ class CommandPaletteWindow(forms.WPFWindow):
         self.SearchBox.Focus()
 
         # Debounce timer cho tìm kiếm (tránh filter từng ký tự)
-        self._debounce_timer = DispatcherTimer()
-        self._debounce_timer.Interval = System.TimeSpan.FromMilliseconds(SEARCH_DEBOUNCE_MS)
-        self._debounce_timer.Tick += self._on_debounce_tick
+        self._debounce_timer = None
+        if DispatcherTimer is not None:
+            try:
+                self._debounce_timer = DispatcherTimer()
+                self._debounce_timer.Interval = System.TimeSpan.FromMilliseconds(SEARCH_DEBOUNCE_MS)
+                self._debounce_timer.Tick += self._on_debounce_tick
+            except Exception:
+                self._debounce_timer = None
 
     def _px_to_dip(self, x_px, y_px):
         """Đổi tọa độ pixel (WinForms Screen) sang DIP của WPF cho màn hình DPI cao.
@@ -670,8 +677,8 @@ class CommandPaletteWindow(forms.WPFWindow):
         self.SearchBox.Focus()
         # Nạp dữ liệu NỀN sau khi cửa sổ đã hiện (cache lệnh rồi quét
         # View/Sheet): palette mở tức thì, không chặn UI thread của Revit.
-        DispatcherTimer.CurrentDispatcher.BeginInvoke(
-            Windows.Threading.DispatcherPriority.ApplicationIdle,
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle,
             System.Windows.Threading.DispatcherOperationCallback(self._load_items),
             None)
 
@@ -870,8 +877,8 @@ class CommandPaletteWindow(forms.WPFWindow):
                         score += 500
 
                     # 3. ƯU TIÊN #2: LỆNH VỪA DÙNG & TẦN SUẤT SỬ DỤNG
-                    if item.UniqueKey in self.recent_list:
-                        r_idx = self.recent_list.index(item.UniqueKey) if not hasattr(self, "_recent_rank") else self._recent_rank[item.UniqueKey]
+                    if item.UniqueKey in self._recent_rank:
+                        r_idx = self._recent_rank[item.UniqueKey]
                         if r_idx == 0:
                             score += 350
                         elif r_idx < 4:
@@ -902,6 +909,9 @@ class CommandPaletteWindow(forms.WPFWindow):
 
     def SearchBox_TextChanged(self, sender, args):
         # Debounce 120ms: gõ nhanh không bị vú rồi tính filter từng ký tự
+        if self._debounce_timer is None:
+            self.apply_filter()
+            return
         try:
             self._debounce_timer.Stop()
             self._debounce_timer.Start()
