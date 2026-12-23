@@ -5,6 +5,7 @@ AUTO DATUM:
 - Integrates Grid Extent, Level Extent, and Quick Dim into a single tool.
 """
 from pyrevit import revit, DB, forms
+logger = __import__('pyrevit').script.get_logger()
 from System.Collections.Generic import List
 
 doc = revit.doc
@@ -266,7 +267,7 @@ def _solve_bubble_targets(entries):
             target[idx] = best[idx]
     return target
 
-GRID_ELBOW_DEBUG = True  # In bao cao chan doan ra cua so Output cua pyRevit
+GRID_ELBOW_DEBUG = False  # tắt: không print debug ra Output khi thành công
 
 def _dbg(msg):
     if GRID_ELBOW_DEBUG:
@@ -418,7 +419,7 @@ def _apply_grid_elbow_shifts(items, view, v_trans, is_vertical_grid):
 def run_grid_extent(sheet_offset_mm, snap_top_zero, auto_elbow=False):
     views = grid_get_views_smart()
     if not views:
-        print("No valid View found for Grid Extent.")
+        logger.warning(u"No valid View found for Grid Extent.")
         return
 
     t = DB.Transaction(doc, "Adjust Grids Extent")
@@ -547,8 +548,8 @@ def run_grid_extent(sheet_offset_mm, snap_top_zero, auto_elbow=False):
     except:
         import traceback
         t.RollBack()
-        print("Error Grid Extent:")
-        print(traceback.format_exc())
+        logger.warning(u"Error Grid Extent:")
+        logger.warning(u"Traceback: " + traceback.format_exc())
 
 # --- LEVEL EXTENT SPECIFIC ---
 def level_get_views_smart():
@@ -613,7 +614,7 @@ def get_related_dependent_views(view):
 def run_level_extent(sheet_offset_mm, snap_left_zero=False):
     views = level_get_views_smart()
     if not views:
-        print("No valid View found for Level Extent.")
+        logger.warning(u"No valid View found for Level Extent.")
         return
 
     t = DB.Transaction(doc, "Adjust Levels")
@@ -730,8 +731,8 @@ def run_level_extent(sheet_offset_mm, snap_left_zero=False):
     except:
         import traceback
         t.RollBack()
-        print("Error Level Extent:")
-        print(traceback.format_exc())
+        logger.warning(u"Error Level Extent:")
+        logger.warning(u"Traceback: " + traceback.format_exc())
 
 # --- QUICK DIM SPECIFIC ---
 DEFAULT_LINE_SNAP_MM = 8.0
@@ -1312,7 +1313,7 @@ def create_vertical_view_dimensions(view, crop_transform, detail_offset, total_o
 def run_quick_dim(offset_mm=12.0):
     views = dim_get_target_views()
     if not views:
-        print("No valid view found for Quick Dim.")
+        logger.warning(u"No valid view found for Quick Dim.")
         return
 
     created_total = 0
@@ -1348,8 +1349,8 @@ def run_quick_dim(offset_mm=12.0):
     except:
         import traceback
         transaction.RollBack()
-        print("Error Quick Dim:")
-        print(traceback.format_exc())
+        logger.warning(u"Error Quick Dim:")
+        logger.warning(u"Traceback: " + traceback.format_exc())
 
 # --- SECTION EXTENT SPECIFIC ---
 _SECTION_NATIVE_API = None
@@ -1529,7 +1530,7 @@ def _solve_section_segment_crop(pA, pB, v_trans, x_min, x_max, y_min, y_max):
 def run_section_extent(sheet_offset_mm, snap_top_zero=False, snap_left_zero=False):
     views = grid_get_views_smart()
     if not views:
-        print("No valid View found for Section Extent.")
+        logger.warning(u"No valid View found for Section Extent.")
         return
 
     api = _get_section_native_api()
@@ -1602,8 +1603,8 @@ def run_section_extent(sheet_offset_mm, snap_top_zero=False, snap_left_zero=Fals
     except:
         import traceback
         t.RollBack()
-        print("Error Section Extent:")
-        print(traceback.format_exc())
+        logger.warning(u"Error Section Extent:")
+        logger.warning(u"Traceback: " + traceback.format_exc())
 
 # --- MAIN UI AND EXECUTION ---
 import os
@@ -1686,11 +1687,10 @@ def main():
             run_quick_dim(offset_mm)
             
         uidoc.RefreshActiveView()
-        forms.alert("Đã hoàn tất các thao tác Auto Datum!", title="Auto Datum")
     except:
         import traceback
         print("Lỗi hệ thống hoặc lỗi giao diện:")
-        print(traceback.format_exc())
+        logger.warning(u"Traceback: " + traceback.format_exc())
 
 if __name__ == '__main__':
     main()
