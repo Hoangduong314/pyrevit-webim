@@ -6,6 +6,15 @@ AUTO DATUM:
 """
 from pyrevit import revit, DB, forms
 logger = __import__('pyrevit').script.get_logger()
+
+
+def report_error(msg):
+    """Chỉ gọi khi CÓ LỖI: ghi log và in ra Output để pyRevit bật cửa sổ báo lỗi."""
+    try:
+        logger.error(msg)
+    except Exception:
+        pass
+    print(msg)
 from System.Collections.Generic import List
 
 doc = revit.doc
@@ -419,7 +428,7 @@ def _apply_grid_elbow_shifts(items, view, v_trans, is_vertical_grid):
 def run_grid_extent(sheet_offset_mm, snap_top_zero, auto_elbow=False):
     views = grid_get_views_smart()
     if not views:
-        logger.warning(u"No valid View found for Grid Extent.")
+        report_error(u"No valid View found for Grid Extent.")
         return
 
     t = DB.Transaction(doc, "Adjust Grids Extent")
@@ -548,8 +557,8 @@ def run_grid_extent(sheet_offset_mm, snap_top_zero, auto_elbow=False):
     except:
         import traceback
         t.RollBack()
-        logger.warning(u"Error Grid Extent:")
-        logger.warning(u"Traceback: " + traceback.format_exc())
+        report_error(u"Error Grid Extent:")
+        report_error(u"Traceback: " + traceback.format_exc())
 
 # --- LEVEL EXTENT SPECIFIC ---
 def level_get_views_smart():
@@ -614,7 +623,7 @@ def get_related_dependent_views(view):
 def run_level_extent(sheet_offset_mm, snap_left_zero=False):
     views = level_get_views_smart()
     if not views:
-        logger.warning(u"No valid View found for Level Extent.")
+        report_error(u"No valid View found for Level Extent.")
         return
 
     t = DB.Transaction(doc, "Adjust Levels")
@@ -731,8 +740,8 @@ def run_level_extent(sheet_offset_mm, snap_left_zero=False):
     except:
         import traceback
         t.RollBack()
-        logger.warning(u"Error Level Extent:")
-        logger.warning(u"Traceback: " + traceback.format_exc())
+        report_error(u"Error Level Extent:")
+        report_error(u"Traceback: " + traceback.format_exc())
 
 # --- QUICK DIM SPECIFIC ---
 DEFAULT_LINE_SNAP_MM = 8.0
@@ -1313,7 +1322,7 @@ def create_vertical_view_dimensions(view, crop_transform, detail_offset, total_o
 def run_quick_dim(offset_mm=12.0):
     views = dim_get_target_views()
     if not views:
-        logger.warning(u"No valid view found for Quick Dim.")
+        report_error(u"No valid view found for Quick Dim.")
         return
 
     created_total = 0
@@ -1349,8 +1358,8 @@ def run_quick_dim(offset_mm=12.0):
     except:
         import traceback
         transaction.RollBack()
-        logger.warning(u"Error Quick Dim:")
-        logger.warning(u"Traceback: " + traceback.format_exc())
+        report_error(u"Error Quick Dim:")
+        report_error(u"Traceback: " + traceback.format_exc())
 
 # --- SECTION EXTENT SPECIFIC ---
 _SECTION_NATIVE_API = None
@@ -1530,7 +1539,7 @@ def _solve_section_segment_crop(pA, pB, v_trans, x_min, x_max, y_min, y_max):
 def run_section_extent(sheet_offset_mm, snap_top_zero=False, snap_left_zero=False):
     views = grid_get_views_smart()
     if not views:
-        logger.warning(u"No valid View found for Section Extent.")
+        report_error(u"No valid View found for Section Extent.")
         return
 
     api = _get_section_native_api()
@@ -1603,8 +1612,8 @@ def run_section_extent(sheet_offset_mm, snap_top_zero=False, snap_left_zero=Fals
     except:
         import traceback
         t.RollBack()
-        logger.warning(u"Error Section Extent:")
-        logger.warning(u"Traceback: " + traceback.format_exc())
+        report_error(u"Error Section Extent:")
+        report_error(u"Traceback: " + traceback.format_exc())
 
 # --- MAIN UI AND EXECUTION ---
 import os
@@ -1689,8 +1698,7 @@ def main():
         uidoc.RefreshActiveView()
     except:
         import traceback
-        print("Lỗi hệ thống hoặc lỗi giao diện:")
-        logger.warning(u"Traceback: " + traceback.format_exc())
+        report_error(u"Lỗi hệ thống hoặc lỗi giao diện:\n" + traceback.format_exc())
 
 if __name__ == '__main__':
     main()
