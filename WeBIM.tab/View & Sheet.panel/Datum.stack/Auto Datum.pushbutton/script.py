@@ -1636,7 +1636,28 @@ def _get_family_instance_reference(fi, ref_type_name):
         pass
     return None
 
-def _get_opening_width_ft(fi, view, axis):
+def _get_element_type(element):
+    try:
+        tid = element.GetTypeId()
+        if tid and tid != DB.ElementId.InvalidElementId:
+            return doc.GetElement(tid)
+    except Exception:
+        pass
+    return None
+
+def _get_opening_width_ft(fi, view, axis, preferred_param=None):
+    if preferred_param:
+        for target in (fi, _get_element_type(fi)):
+            if target is None:
+                continue
+            try:
+                p = target.LookupParameter(preferred_param)
+                if p is not None:
+                    v = p.AsDouble()
+                    if v and v > 0:
+                        return v
+            except Exception:
+                pass
     val = _param_value_ft(
         fi,
         [u"Rough Width", u"Width", u"Bề rộng", u"Chiều rộng"],
@@ -1654,7 +1675,61 @@ def _get_opening_width_ft(fi, view, axis):
         pass
     return None
 
-def collect_opening_dim_items(view, axis, crop_transform, crop_min, crop_max):
+def _get_parallel_wall_extreme(view, axis, side, crop_transform, crop_min, crop_max):
+    """Perp coordinate (view CS) of wall song song voi huong dim, gan phia dang dim nhat."""
+    extreme = None
+    if side is None:
+        return extreme
+    want_min = (side == "bottom") if axis == "horizontal" else (side == "left")
+    tol = mm_to_ft(1.5)
+    try:
+        walls = DB.FilteredElementCollector(doc).OfClass(DB.Wall).WhereElementIsNotElementType()
+    except Exception:
+        return extreme
+    for wall in walls:
+        try:
+            if wall.IsHidden(view):
+                continue
+        except Exception:
+            pass
+        try:
+            loc = wall.Location
+            if not isinstance(loc, DB.LocationCurve):
+                continue
+            curve = loc.Curve
+            if curve is None or not isinstance(curve, DB.Line):
+                continue
+            p0 = to_view_cs(curve.GetEndPoint(0), crop_transform)
+            p1 = to_view_cs(curve.GetEndPoint(1), crop_transform)
+        except Exception:
+            continue
+        dx = p1.X - p0.X
+        dy = p1.Y - p0.Y
+        if abs(dx) + abs(dy) < 1e-9:
+            continue
+        runs_x = abs(dx) >= abs(dy)
+        if axis == "horizontal" and not runs_x:
+            continue
+        if axis == "vertical" and runs_x:
+            continue
+        mid = xyz_average(p0, p1)
+        coord = mid.Y if axis == "horizontal" else mid.X
+        if crop_min is not None and crop_max is not None:
+            if axis == "horizontal":
+                if coord < crop_min.Y - tol or coord > crop_max.Y + tol:
+                    continue
+            else:
+                if coord < crop_min.X - tol or coord > crop_max.X + tol:
+                    continue
+        if extreme is None:
+            extreme = coord
+        elif want_min and coord < extreme:
+            extreme = coord
+        elif (not want_min) and coord > extreme:
+            extreme = coord
+    return extreme
+
+def collect_opening_dim_items(view, axis, crop_transform, crop_min, crop_max, side=None, width_param=None):
     center_items = []
     width_items = []
     seen = set()
@@ -1667,6 +1742,8 @@ def collect_opening_dim_items(view, axis, crop_transform, crop_min, crop_max):
         except Exception:
             pass
     tol = mm_to_ft(1.5)
+    wall_extreme = _get_parallel_wall_extreme(view, axis, side, crop_transform, crop_min, crop_max)
+    wall_tol = mm_to_ft(25.0)
     for fi in elements:
         if not isinstance(fi, DB.FamilyInstance):
             continue
@@ -1700,6 +1777,36 @@ def collect_opening_dim_items(view, axis, crop_transform, crop_min, crop_max):
             if cv.X < crop_min.X - tol or cv.X > crop_max.X + tol:
                 continue
             if cv.Y < crop_min.Y - tol or cv.Y > crop_max.Y + tol:
+                continue
+        if wall_extreme is not None:
+            host = None
+            try:
+                host = fi.Host
+            except Exception:
+                host = None
+            if host is None:
+                continue
+            try:
+                host_loc = host.Location
+                if not isinstance(host_loc, DB.LocationCurve):
+                    continue
+                hc = host_loc.Curve
+                if hc is None or not isinstance(hc, DB.Line):
+                    continue
+                hp0 = to_view_cs(hc.GetEndPoint(0), crop_transform)
+                hp1 = to_view_cs(hc.GetEndPoint(1), crop_transform)
+                hdx = hp1.X - hp0.X
+                hdy = hp1.Y - hp0.Y
+                hruns_x = abs(hdx) >= abs(hdy)
+                if axis == "horizontal" and not hruns_x:
+                    continue
+                if axis == "vertical" and hruns_x:
+                    continue
+                hmid = xyz_average(hp0, hp1)
+                hcoord = hmid.Y if axis == "horizontal" else hmid.X
+                if abs(hcoord - wall_extreme) > wall_tol:
+                    continue
+            except Exception:
                 continue
         wdx = 0.0
         wdy = 0.0
@@ -1755,7 +1862,7 @@ def collect_opening_dim_items(view, axis, crop_transform, crop_min, crop_max):
         left_ref = _get_family_instance_reference(fi, "Left")
         right_ref = _get_family_instance_reference(fi, "Right")
         if left_ref is not None and right_ref is not None:
-            width_ft = _get_opening_width_ft(fi, view, axis)
+            width_ft = _get_opening_width_ft(fi, view, axis, width_param)
             if width_ft and width_ft > 0:
                 half = width_ft * 0.5
                 left_item = base_item.copy()
@@ -1818,7 +1925,7 @@ def _row_dim_exists(view, axis, line_coord, crop_transform):
         pass
     return False
 
-def _create_feature_rows_for_axis(view, axis, base, side, cfg, offsets, center_items, width_items, crop_transform, protected_dim_ids, label):
+def _create_feature_rows_for_axis(view, axis, base, side, cfg, offsets, center_items, width_items, crop_transform, protected_dim_ids, label, grid_items=None):
     created = 0
     notes = []
     if cfg[3]["enabled"] and center_items:
@@ -1827,6 +1934,9 @@ def _create_feature_rows_for_axis(view, axis, base, side, cfg, offsets, center_i
             notes.append("{} row3: kept existing".format(label))
         else:
             items3 = []
+            if grid_items:
+                for g in grid_items:
+                    items3.append(g.copy())
             for it in center_items:
                 c = it.copy()
                 if c.get("kind") == "wall_center":
@@ -1847,7 +1957,7 @@ def _create_feature_rows_for_axis(view, axis, base, side, cfg, offsets, center_i
                 created += 1
     return created, notes
 
-def create_plan_dimensions(view, crop_transform, row_cfg, crop_min=None, crop_max=None, offset_mm=12.0, protected_dim_ids=None):
+def create_plan_dimensions(view, crop_transform, row_cfg, crop_min=None, crop_max=None, offset_mm=12.0, protected_dim_ids=None, width_param=None):
     created = 0
     notes = []
     cfg = _normalize_row_cfg(row_cfg, view)
@@ -1897,34 +2007,36 @@ def create_plan_dimensions(view, crop_transform, row_cfg, crop_min=None, crop_ma
     if cfg[3]["enabled"] or cfg[4]["enabled"]:
         if crop_min is not None and crop_max is not None:
             wc_h, wf_h = collect_wall_dim_items(view, "horizontal", crop_transform, crop_min, crop_max)
-            oc_h, ow_h = collect_opening_dim_items(view, "horizontal", crop_transform, crop_min, crop_max)
+            side_h = _choose_axis_side("horizontal", wc_h, wf_h, crop_min, crop_max)
+            oc_h, ow_h = collect_opening_dim_items(view, "horizontal", crop_transform, crop_min, crop_max, side_h, width_param)
             centers_h = wc_h + oc_h
             widths_h = wf_h + ow_h
             if centers_h or widths_h:
-                side_h = _choose_axis_side("horizontal", centers_h, widths_h, crop_min, crop_max)
                 if side_h in bases:
                     base_h = bases[side_h]
                 elif side_h == "bottom":
                     base_h = crop_min.Y
                 else:
                     base_h = crop_max.Y
-                count, note = _create_feature_rows_for_axis(view, "horizontal", base_h, side_h, cfg, offsets, centers_h, widths_h, crop_transform, protected_dim_ids, "plan wall/opening X")
+                grid_refs_h = vertical_grids if len(vertical_grids) >= MIN_DATUM_COUNT else []
+                count, note = _create_feature_rows_for_axis(view, "horizontal", base_h, side_h, cfg, offsets, centers_h, widths_h, crop_transform, protected_dim_ids, "plan wall/opening X", grid_refs_h)
                 created += count
                 notes.extend(note)
 
             wc_v, wf_v = collect_wall_dim_items(view, "vertical", crop_transform, crop_min, crop_max)
-            oc_v, ow_v = collect_opening_dim_items(view, "vertical", crop_transform, crop_min, crop_max)
+            side_v = _choose_axis_side("vertical", wc_v, wf_v, crop_min, crop_max)
+            oc_v, ow_v = collect_opening_dim_items(view, "vertical", crop_transform, crop_min, crop_max, side_v, width_param)
             centers_v = wc_v + oc_v
             widths_v = wf_v + ow_v
             if centers_v or widths_v:
-                side_v = _choose_axis_side("vertical", centers_v, widths_v, crop_min, crop_max)
                 if side_v in bases:
                     base_v = bases[side_v]
                 elif side_v == "left":
                     base_v = crop_min.X
                 else:
                     base_v = crop_max.X
-                count, note = _create_feature_rows_for_axis(view, "vertical", base_v, side_v, cfg, offsets, centers_v, widths_v, crop_transform, protected_dim_ids, "plan wall/opening Y")
+                grid_refs_v = horizontal_grids if len(horizontal_grids) >= MIN_DATUM_COUNT else []
+                count, note = _create_feature_rows_for_axis(view, "vertical", base_v, side_v, cfg, offsets, centers_v, widths_v, crop_transform, protected_dim_ids, "plan wall/opening Y", grid_refs_v)
                 created += count
                 notes.extend(note)
     return created, notes
@@ -1965,7 +2077,7 @@ def create_vertical_view_dimensions(view, crop_transform, row_cfg, crop_min=None
             notes.extend(note)
     return created, notes
 
-def run_quick_dim(offset_mm=12.0, row_cfg=None):
+def run_quick_dim(offset_mm=12.0, row_cfg=None, width_param=None):
     views = dim_get_target_views()
     if not views:
         report_error(u"No valid view found for Quick Dim.")
@@ -1989,7 +2101,7 @@ def run_quick_dim(offset_mm=12.0, row_cfg=None):
             delete_existing_datum_dimensions(view, datum_ids, crop_transform, crop_min, crop_max, protected_dim_ids)
 
             if dim_is_plan_view(view):
-                created, _ = create_plan_dimensions(view, crop_transform, row_cfg, crop_min, crop_max, offset_mm, protected_dim_ids)
+                created, _ = create_plan_dimensions(view, crop_transform, row_cfg, crop_min, crop_max, offset_mm, protected_dim_ids, width_param)
             else:
                 created, _ = create_vertical_view_dimensions(view, crop_transform, row_cfg, crop_min, crop_max, offset_mm, protected_dim_ids)
             created_total += created
@@ -2261,6 +2373,45 @@ def run_section_extent(sheet_offset_mm, snap_top_zero=False, snap_left_zero=Fals
 # --- MAIN UI AND EXECUTION ---
 import os
 
+def get_door_width_parameter_names():
+    names = []
+    seen_types = set()
+    try:
+        for cat in (DB.BuiltInCategory.OST_Doors, DB.BuiltInCategory.OST_Windows):
+            try:
+                col = DB.FilteredElementCollector(doc).OfCategory(cat).WhereElementIsNotElementType()
+            except Exception:
+                continue
+            for el in col:
+                try:
+                    targets = [el]
+                    tid = el.GetTypeId()
+                    if tid and tid != DB.ElementId.InvalidElementId:
+                        tkey = get_id_value(tid)
+                        if tkey not in seen_types:
+                            seen_types.add(tkey)
+                            t = doc.GetElement(tid)
+                            if t is not None:
+                                targets.append(t)
+                    for target in targets:
+                        for p in target.Parameters:
+                            try:
+                                if p.StorageType != DB.StorageType.Double:
+                                    continue
+                                nm = p.Definition.Name
+                                low = nm.lower()
+                                if ("width" in low) or (u"rộng" in low):
+                                    if nm not in names:
+                                        names.append(nm)
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    names.sort(key=lambda s: s.lower())
+    return names
+
 class AutoDatumWindow(forms.WPFWindow):
     def __init__(self, xaml_file):
         forms.WPFWindow.__init__(self, xaml_file)
@@ -2274,6 +2425,7 @@ class AutoDatumWindow(forms.WPFWindow):
         self.offset_mm = 12.0
         self.section_offset_mm = 12.0
         self.row_cfg = {}
+        self.width_param = None
         self.is_cancelled = True
         self._line_snap_mm = 8.0
         self._last_auto_offset_text = None
@@ -2295,6 +2447,14 @@ class AutoDatumWindow(forms.WPFWindow):
                 cb.Checked += self._on_row_setting_changed
                 cb.Unchecked += self._on_row_setting_changed
                 getattr(self, "txtRow%d" % idx).TextChanged += self._on_row_setting_changed
+        except Exception:
+            pass
+        try:
+            self.cmbDoorWidthParam.Items.Clear()
+            self.cmbDoorWidthParam.Items.Add(u"Tự động")
+            for nm in get_door_width_parameter_names():
+                self.cmbDoorWidthParam.Items.Add(nm)
+            self.cmbDoorWidthParam.SelectedIndex = 0
         except Exception:
             pass
         self._update_default_offset(True)
@@ -2373,9 +2533,18 @@ class AutoDatumWindow(forms.WPFWindow):
                 spacing = self._line_snap_mm
             row_cfg[idx] = {"enabled": enabled, "spacing_mm": spacing}
 
+        width_param = None
+        try:
+            wtxt = self.cmbDoorWidthParam.Text
+            if wtxt and wtxt.strip() and wtxt.strip() != u"Tự động":
+                width_param = wtxt.strip()
+        except Exception:
+            width_param = None
+
         self.offset_mm = offset_mm
         self.section_offset_mm = section_offset_mm
         self.row_cfg = row_cfg
+        self.width_param = width_param
         self.run_grid = self.chkGrid.IsChecked == True
         self.run_level = self.chkLevel.IsChecked == True
         self.run_section = run_section
@@ -2405,6 +2574,7 @@ def main():
         offset_mm = window.offset_mm
         section_offset_mm = window.section_offset_mm
         row_cfg = window.row_cfg
+        width_param = window.width_param
 
         # Execute sequentially
         if run_grid:
@@ -2414,7 +2584,7 @@ def main():
         if run_section:
             run_section_extent(section_offset_mm, grid_top_zero, level_left_zero)
         if run_dim:
-            run_quick_dim(offset_mm, row_cfg)
+            run_quick_dim(offset_mm, row_cfg, width_param)
             
         uidoc.RefreshActiveView()
     except:

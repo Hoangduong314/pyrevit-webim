@@ -99,6 +99,14 @@
                                 <TextBox x:Name="txtRow4" Text="8" Width="58" Height="25" FontSize="12" VerticalContentAlignment="Center" Padding="5,0,5,0"/>
                             </StackPanel>
                         </Grid>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Parameter bề rộng cửa (hàng 4):" FontSize="11.5" Foreground="#333333" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox Grid.Column="1" x:Name="cmbDoorWidthParam" Width="170" Height="25" FontSize="11.5" IsEditable="True"/>
+                        </Grid>
                         <TextBlock Text="Hàng 1 → 4 xếp từ bubble head vào phía CropBox, cộng dồn khoảng cách. Hàng 3/4 chỉ áp dụng cho view mặt bằng (Plan)." TextWrapping="Wrap" FontSize="10.5" Foreground="#888888" Margin="0,2,0,0"/>
                     </StackPanel>
                 </Border>
