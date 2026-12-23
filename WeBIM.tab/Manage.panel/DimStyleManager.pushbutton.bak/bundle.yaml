@@ -1,7 +1,0 @@
-title: Dim Style Manager
-tooltip: >-
-  Quản lý toàn bộ Dimension Style (DimensionType) trong dự án: liệt kê theo
-  từng loại dim kèm số lượng dim đang dùng, tạo mới, nhân bản, xoá, purge,
-  gộp (merge) style A vào B và chỉnh trực tiếp ký hiệu đầu mút, độ dày nét,
-  màu, font, cỡ chữ, offset text, witness line, làm tròn ngay trên bảng.
-author: WeBIM

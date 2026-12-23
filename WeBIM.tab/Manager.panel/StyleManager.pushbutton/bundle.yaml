@@ -1,9 +1,0 @@
-title: Style Manager
-tooltip: >-
-  Quản lý Style của dự án trong một cửa sổ hai tab. Tab "Dim Style": toàn bộ
-  Dimension Type kèm số dim đang dùng, ký hiệu đầu mút, nét, màu, font, offset
-  text, witness line, làm tròn. Tab "Text Style": toàn bộ Text Note Type kèm số
-  text đang dùng, font, cỡ chữ, hệ số rộng, B/I/U, màu, nền, viền, tab, mũi tên
-  leader. Cả hai tab đều có thêm mới, nhân bản, xoá, purge, gộp (merge), gán
-  nhanh và sửa trực tiếp trên bảng.
-author: WeBIM
