@@ -1925,37 +1925,31 @@ def _row_dim_exists(view, axis, line_coord, crop_transform):
         pass
     return False
 
-def _create_feature_rows_for_axis(view, axis, base, side, cfg, offsets, center_items, width_items, crop_transform, protected_dim_ids, label, grid_items=None):
-    created = 0
-    notes = []
-    if cfg[3]["enabled"] and center_items:
-        coord3 = _side_line_coord(base, offsets[3], axis, side)
-        if _row_dim_exists(view, axis, coord3, crop_transform):
-            notes.append("{} row3: kept existing".format(label))
-        else:
-            items3 = []
-            if grid_items:
-                for g in grid_items:
-                    items3.append(g.copy())
-            for it in center_items:
-                c = it.copy()
-                if c.get("kind") == "wall_center":
-                    c["sort_value"] = _wall_center_sort_at_line(c, axis, coord3)
-                items3.append(c)
-            dim, msg = _create_row_dim(view, items3, axis, coord3, crop_transform, protected_dim_ids, label + " row3")
-            notes.append(msg)
-            if dim is not None:
-                created += 1
-    if cfg[4]["enabled"] and width_items:
-        coord4 = _side_line_coord(base, offsets[4], axis, side)
-        if _row_dim_exists(view, axis, coord4, crop_transform):
-            notes.append("{} row4: kept existing".format(label))
-        else:
-            dim, msg = _create_row_dim(view, width_items, axis, coord4, crop_transform, protected_dim_ids, label + " row4")
-            notes.append(msg)
-            if dim is not None:
-                created += 1
-    return created, notes
+def _create_row3_for_side(view, axis, side, base, cfg, offsets, grid_items, wall_center_items, crop_transform, protected_dim_ids, label):
+    if not cfg[3]["enabled"] or not wall_center_items:
+        return 0, []
+    coord = _side_line_coord(base, offsets[3], axis, side)
+    if _row_dim_exists(view, axis, coord, crop_transform):
+        return 0, ["{} row3: kept existing".format(label)]
+    items = []
+    if grid_items:
+        for g in grid_items:
+            items.append(g.copy())
+    for it in wall_center_items:
+        c = it.copy()
+        c["sort_value"] = _wall_center_sort_at_line(c, axis, coord)
+        items.append(c)
+    dim, msg = _create_row_dim(view, items, axis, coord, crop_transform, protected_dim_ids, label + " row3")
+    return (1 if dim is not None else 0), [msg]
+
+def _create_row4_for_side(view, axis, side, base, cfg, offsets, width_items, crop_transform, protected_dim_ids, label):
+    if not cfg[4]["enabled"] or not width_items:
+        return 0, []
+    coord = _side_line_coord(base, offsets[4], axis, side)
+    if _row_dim_exists(view, axis, coord, crop_transform):
+        return 0, ["{} row4: kept existing".format(label)]
+    dim, msg = _create_row_dim(view, width_items, axis, coord, crop_transform, protected_dim_ids, label + " row4")
+    return (1 if dim is not None else 0), [msg]
 
 def create_plan_dimensions(view, crop_transform, row_cfg, crop_min=None, crop_max=None, offset_mm=12.0, protected_dim_ids=None, width_param=None):
     created = 0
@@ -2006,39 +2000,59 @@ def create_plan_dimensions(view, crop_transform, row_cfg, crop_min=None, crop_ma
 
     if cfg[3]["enabled"] or cfg[4]["enabled"]:
         if crop_min is not None and crop_max is not None:
+            # Horizontal dim rows (X) <=> vertical grids, walls running vertical (parallel to grids)
             wc_h, wf_h = collect_wall_dim_items(view, "horizontal", crop_transform, crop_min, crop_max)
-            side_h = _choose_axis_side("horizontal", wc_h, wf_h, crop_min, crop_max)
-            oc_h, ow_h = collect_opening_dim_items(view, "horizontal", crop_transform, crop_min, crop_max, side_h, width_param)
-            centers_h = wc_h + oc_h
-            widths_h = wf_h + ow_h
-            if centers_h or widths_h:
-                if side_h in bases:
-                    base_h = bases[side_h]
-                elif side_h == "bottom":
-                    base_h = crop_min.Y
-                else:
-                    base_h = crop_max.Y
-                grid_refs_h = vertical_grids if len(vertical_grids) >= MIN_DATUM_COUNT else []
-                count, note = _create_feature_rows_for_axis(view, "horizontal", base_h, side_h, cfg, offsets, centers_h, widths_h, crop_transform, protected_dim_ids, "plan wall/opening X", grid_refs_h)
-                created += count
-                notes.extend(note)
+            grid_refs_h = vertical_grids if len(vertical_grids) >= MIN_DATUM_COUNT else []
+            if cfg[3]["enabled"] and wc_h:
+                for side in ("bottom", "top"):
+                    if side in bases:
+                        base_side = bases[side]
+                    else:
+                        base_side = crop_min.Y if side == "bottom" else crop_max.Y
+                    count, note = _create_row3_for_side(view, "horizontal", side, base_side, cfg, offsets, grid_refs_h, wc_h, crop_transform, protected_dim_ids, "plan wall X " + side)
+                    created += count
+                    notes.extend(note)
+            if cfg[4]["enabled"]:
+                side_h = _choose_axis_side("horizontal", wc_h, wf_h, crop_min, crop_max)
+                oc_h, ow_h = collect_opening_dim_items(view, "horizontal", crop_transform, crop_min, crop_max, side_h, width_param)
+                widths_h = wf_h + ow_h
+                if widths_h:
+                    if side_h in bases:
+                        base_h = bases[side_h]
+                    elif side_h == "bottom":
+                        base_h = crop_min.Y
+                    else:
+                        base_h = crop_max.Y
+                    count, note = _create_row4_for_side(view, "horizontal", side_h, base_h, cfg, offsets, widths_h, crop_transform, protected_dim_ids, "plan width X")
+                    created += count
+                    notes.extend(note)
 
+            # Vertical dim rows (Y) <=> horizontal grids, walls running horizontal (parallel to grids)
             wc_v, wf_v = collect_wall_dim_items(view, "vertical", crop_transform, crop_min, crop_max)
-            side_v = _choose_axis_side("vertical", wc_v, wf_v, crop_min, crop_max)
-            oc_v, ow_v = collect_opening_dim_items(view, "vertical", crop_transform, crop_min, crop_max, side_v, width_param)
-            centers_v = wc_v + oc_v
-            widths_v = wf_v + ow_v
-            if centers_v or widths_v:
-                if side_v in bases:
-                    base_v = bases[side_v]
-                elif side_v == "left":
-                    base_v = crop_min.X
-                else:
-                    base_v = crop_max.X
-                grid_refs_v = horizontal_grids if len(horizontal_grids) >= MIN_DATUM_COUNT else []
-                count, note = _create_feature_rows_for_axis(view, "vertical", base_v, side_v, cfg, offsets, centers_v, widths_v, crop_transform, protected_dim_ids, "plan wall/opening Y", grid_refs_v)
-                created += count
-                notes.extend(note)
+            grid_refs_v = horizontal_grids if len(horizontal_grids) >= MIN_DATUM_COUNT else []
+            if cfg[3]["enabled"] and wc_v:
+                for side in ("left", "right"):
+                    if side in bases:
+                        base_side = bases[side]
+                    else:
+                        base_side = crop_min.X if side == "left" else crop_max.X
+                    count, note = _create_row3_for_side(view, "vertical", side, base_side, cfg, offsets, grid_refs_v, wc_v, crop_transform, protected_dim_ids, "plan wall Y " + side)
+                    created += count
+                    notes.extend(note)
+            if cfg[4]["enabled"]:
+                side_v = _choose_axis_side("vertical", wc_v, wf_v, crop_min, crop_max)
+                oc_v, ow_v = collect_opening_dim_items(view, "vertical", crop_transform, crop_min, crop_max, side_v, width_param)
+                widths_v = wf_v + ow_v
+                if widths_v:
+                    if side_v in bases:
+                        base_v = bases[side_v]
+                    elif side_v == "left":
+                        base_v = crop_min.X
+                    else:
+                        base_v = crop_max.X
+                    count, note = _create_row4_for_side(view, "vertical", side_v, base_v, cfg, offsets, widths_v, crop_transform, protected_dim_ids, "plan width Y")
+                    created += count
+                    notes.extend(note)
     return created, notes
 
 def create_vertical_view_dimensions(view, crop_transform, row_cfg, crop_min=None, crop_max=None, offset_mm=12.0, protected_dim_ids=None):
