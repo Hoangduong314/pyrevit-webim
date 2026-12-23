@@ -30,6 +30,7 @@ import os
 import re
 import sys
 import json
+import codecs
 import traceback
 import unicodedata
 import xml.etree.ElementTree as ET
@@ -54,13 +55,29 @@ from pyrevit import framework, forms, script
 from pyrevit.framework import Windows, Input
 
 try:
+    from System.Windows.Threading import DispatcherTimer
+except Exception:
+    from pyrevit.framework.Windows.Threading import DispatcherTimer
+
+try:
     unicode
 except NameError:
     unicode = str
 
+try:
+    basestring
+except NameError:
+    basestring = str
+
 
 # File lưu lịch sử và tần suất sử dụng
 HISTORY_FILE = os.path.join(os.environ.get('APPDATA', ''), 'pyRevit', 'command_palette_history.json')
+
+# Cache danh sách lệnh Revit (dựng từ KeyboardShortcuts.xml + PostableCommand)
+CATALOG_FILE = os.path.join(os.environ.get('APPDATA', ''), 'pyRevit', 'command_palette_catalog.json')
+CATALOG_SCHEMA = 2
+SEARCH_DEBOUNCE_MS = 120
+DOC_SCAN_DELAY_MS = 80
 
 logger = script.get_logger()
 
@@ -93,6 +110,17 @@ def strip_accents(text):
             return to_unicode(text).lower()
         except Exception:
             return u""
+
+
+def nospace(text):
+    """Bỏ khoảng trắng và dấu nối để so khớp kiểu 'autodatum' -> 'auto datum'."""
+    return re.sub(r"[\s_\-\.]+", u"", text or u"")
+
+
+def make_acronym(norm_text):
+    """Chữ cái đầu của từng từ: 'auto datum' -> 'ad'."""
+    words = (norm_text or u"").split()
+    return u"".join(w[0] for w in words)
 
 
 def clean_command_name(raw_name):
@@ -193,7 +221,7 @@ class CommandItem(object):
     """Model đại diện cho 1 dòng gợi ý (Lệnh Revit, View, hoặc Sheet)."""
     def __init__(self, name, cat_type, cat_label, sub_category, action_type, payload,
                  unique_key, path_display=u"", shortcut=u"", extra_search=u"",
-                 bg_color="#1E3A8A", fg_color="#93C5FD"):
+                 bg_color="#1E3A8A", fg_color="#93C5FD", pre=None):
         self.Name = to_unicode(name)
         self.CategoryType = cat_type                # "TOOL", "VIEW", "SHEET"
         self.CategoryLabel = to_unicode(cat_label)  # "⚡ Lệnh", "👁 View", "📄 Sheet"
@@ -210,14 +238,38 @@ class CommandItem(object):
         self.PathVisibility = Windows.Visibility.Visible if self.PathDisplay else Windows.Visibility.Collapsed
         self.ShortcutVisibility = Windows.Visibility.Visible if self.Shortcut else Windows.Visibility.Collapsed
 
-        # Khóa tìm kiếm chuẩn hóa: không dấu + chữ thường
-        self._search_key = strip_accents(u"{} {} {} {} {} {}".format(
-            self.Name, self.CategoryLabel, self.SubCategory, self.PathDisplay, self.Shortcut, extra_search
-        ))
-        # Tiền xử lý để tìm kiếm tức thì: chuẩn hóa sẵn tên, phím tắt và danh sách từ
-        self._name_norm = strip_accents(self.Name)
-        self._sc_norm = strip_accents(self.Shortcut)
-        self._name_words = self._name_norm.split()
+        if pre:
+            # Dùng lại khoá đã chuẩn hoá từ cache catalog (mở palette nhanh hơn)
+            self._search_key = to_unicode(pre.get("key", u""))
+            self._name_norm = to_unicode(pre.get("name", u""))
+            self._sc_norm = to_unicode(pre.get("sc", u""))
+            self._name_words = self._name_norm.split()
+            self._name_nospace = to_unicode(pre.get("name_ns", u""))
+            self._key_nospace = to_unicode(pre.get("key_ns", u""))
+            self._acronym = to_unicode(pre.get("acr", u""))
+        else:
+            # Khóa tìm kiếm chuẩn hóa: không dấu + chữ thường
+            self._search_key = strip_accents(u"{} {} {} {} {} {}".format(
+                self.Name, self.CategoryLabel, self.SubCategory, self.PathDisplay, self.Shortcut, extra_search
+            ))
+            # Tiền xử lý để tìm kiếm tức thì: chuẩn hóa sẵn tên, phím tắt và danh sách từ
+            self._name_norm = strip_accents(self.Name)
+            self._sc_norm = strip_accents(self.Shortcut)
+            self._name_words = self._name_norm.split()
+            self._name_nospace = nospace(self._name_norm)
+            self._key_nospace = nospace(self._search_key)
+            self._acronym = make_acronym(self._name_norm)
+
+    def to_pre(self):
+        """Bộ khoá đã chuẩn hoá để ghi vào cache catalog."""
+        return {
+            "key": self._search_key,
+            "name": self._name_norm,
+            "sc": self._sc_norm,
+            "name_ns": self._name_nospace,
+            "key_ns": self._key_nospace,
+            "acr": self._acronym,
+        }
 
 
 def find_keyboard_shortcuts_file(uiapp):
@@ -243,89 +295,135 @@ def find_keyboard_shortcuts_file(uiapp):
     return None
 
 
-def load_all_items(uiapp):
-    """Tập hợp toàn bộ danh sách lệnh kèm Ribbon Paths & Shortcuts, cộng với Views và Sheets."""
-    items = []
-    registered_keys = set()
 
+def _catalog_cache_valid(ks_file):
+    """Catalog còn dùng được nếu file cache mới hơn XML shortcuts và đúng schema."""
+    if not os.path.exists(CATALOG_FILE):
+        return False
+    try:
+        with open(CATALOG_FILE, "r") as f:
+            meta = json.load(f)
+    except Exception:
+        return False
+    if meta.get("schema") != CATALOG_SCHEMA:
+        return False
+    if ks_file and os.path.exists(ks_file):
+        try:
+            cat_mtime = meta.get("mtime", 0)
+            ks_mtime = os.path.getmtime(ks_file)
+            if ks_mtime > cat_mtime:
+                return False
+        except Exception:
+            return False
+    return True
+
+
+def _load_catalog(uiapp, ks_file):
+    """Nạp catalog từ cache (không parse XML / reflection enum)."""
+    with open(CATALOG_FILE, "r") as f:
+        data = json.load(f)
+    items = []
     TOOL_BG, TOOL_FG = "#1E3A8A", "#93C5FD"
+    for row in data.get("items", []):
+        it = CommandItem(
+            name=row["name"],
+            cat_type=row["cat"],
+            cat_label=row["cat_lbl"],
+            sub_category=row["sub"],
+            action_type=row["atype"],
+            payload=row["payload"],
+            unique_key=row["key"],
+            path_display=row.get("path", u""),
+            shortcut=row.get("sc", u""),
+            extra_search=u"",
+            bg_color=row.get("bg", TOOL_BG),
+            fg_color=row.get("fg", TOOL_FG),
+            pre=row.get("pre"),
+        )
+        items.append(it)
+    return items
+
+
+def _resolve_catalog_payloads(items, uiapp):
+    """PostableCommand enum values phải nạp lại (không serialize được)."""
+    try:
+        from Autodesk.Revit.UI import PostableCommand, RevitCommandId
+        cmd_map = {}
+        for cmd_enum in System.Enum.GetValues(PostableCommand):
+            cmd_map[str(cmd_enum)] = cmd_enum
+        for it in items:
+            if it.ActionType == "postable" and isinstance(it.Payload, basestring):
+                it.Payload = cmd_map.get(it.Payload, it.Payload)
+    except Exception:
+        pass
+
+
+def _save_catalog(items, ks_file):
+    """Lưu cache catalog — chỉ lệnh Revit (TOOL), không lưu View/Sheet runtime."""
+    rows = []
+    for it in items:
+        if it.CategoryType != "TOOL":
+            continue
+        payload = it.Payload
+        if not isinstance(payload, basestring):
+            try:
+                payload = str(payload)
+            except Exception:
+                payload = u""
+        rows.append({
+            "name": it.Name,
+            "cat": it.CategoryType,
+            "cat_lbl": it.CategoryLabel,
+            "sub": it.SubCategory,
+            "atype": it.ActionType,
+            "payload": payload,
+            "key": it.UniqueKey,
+            "path": it.PathDisplay,
+            "sc": it.Shortcut,
+            "bg": it.BadgeBg,
+            "fg": it.BadgeFg,
+            "pre": it.to_pre(),
+        })
+    mtime = 0
+    if ks_file and os.path.exists(ks_file):
+        try:
+            mtime = os.path.getmtime(ks_file)
+        except Exception:
+            pass
+    folder = os.path.dirname(CATALOG_FILE)
+    if not os.path.exists(folder):
+        os.makedirs(folder)
+    with open(CATALOG_FILE, "w") as f:
+        json.dump({"schema": CATALOG_SCHEMA, "mtime": mtime, "items": rows}, f,
+                  separators=(",", ":"))
+
+
+def load_command_items(uiapp):
+    """Lệnh Revit: lấy từ cache catalog nếu còn hợp lệ, không thì dựng mới rồi lưu."""
+    items = None
+    ks_file = find_keyboard_shortcuts_file(uiapp)
+    if _catalog_cache_valid(ks_file):
+        try:
+            items = _load_catalog(uiapp, ks_file)
+        except Exception as ex:
+            logger.warning(u"Không đọc được catalog cache: {}".format(ex))
+            items = None
+    if items is None:
+        items = load_all_items(uiapp)
+        try:
+            _save_catalog(items, ks_file)
+        except Exception as ex:
+            logger.warning(u"Không ghi được catalog cache: {}".format(ex))
+    else:
+        _resolve_catalog_payloads(items, uiapp)
+    return items
+
+
+def load_document_items(uiapp):
+    """Quét View/Sheet của tài liệu đang mở (chạy SAU khi cửa sổ palette hiện ra)."""
+    items = []
     VIEW_BG, VIEW_FG = "#064E3B", "#6EE7B7"
     SHEET_BG, SHEET_FG = "#581C87", "#D8B4FE"
-
-    # 1. Đọc toàn bộ lệnh từ KeyboardShortcuts.xml
-    ks_file = find_keyboard_shortcuts_file(uiapp)
-    if ks_file:
-        try:
-            tree = ET.parse(ks_file)
-            root = tree.getroot()
-            for elem in root:
-                cid = elem.attrib.get('CommandId')
-                if not cid or cid in registered_keys:
-                    continue
-
-                raw_name = elem.attrib.get('CommandName', '')
-                clean_name_str = clean_command_name(raw_name)
-                if not clean_name_str:
-                    continue
-
-                raw_shortcuts = elem.attrib.get('Shortcuts', '') or ''
-                main_sc = raw_shortcuts.split('#')[0].strip() if raw_shortcuts else ''
-
-                raw_paths = elem.attrib.get('Paths', '') or ''
-                clean_path_str = clean_ribbon_path(raw_paths)
-
-                subcat = u"Lệnh"
-                if clean_path_str:
-                    subcat = clean_path_str.split(' > ')[0].strip()
-
-                extra = VI_SYNONYMS.get(cid, u"")
-
-                items.append(CommandItem(
-                    name=clean_name_str,
-                    cat_type="TOOL",
-                    cat_label=u"⚡ Lệnh",
-                    sub_category=subcat,
-                    action_type="command_id",
-                    payload=cid,
-                    unique_key=cid,
-                    path_display=clean_path_str,
-                    shortcut=main_sc,
-                    extra_search=extra,
-                    bg_color=TOOL_BG,
-                    fg_color=TOOL_FG
-                ))
-                registered_keys.add(cid)
-        except Exception as ex:
-            logger.warning(u"Không đọc được KeyboardShortcuts.xml: {}".format(ex))
-
-    # 2. Bổ sung các lệnh PostableCommand chưa có trong Shortcuts
-    try:
-        from Autodesk.Revit.UI import PostableCommand
-        for cmd_enum in System.Enum.GetValues(PostableCommand):
-            enum_str = str(cmd_enum)
-            if enum_str in registered_keys:
-                continue
-
-            readable = re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', enum_str)
-            readable = re.sub(r'([A-Z]+)([A-Z][a-z])', r'\1 \2', readable).strip()
-
-            items.append(CommandItem(
-                name=readable,
-                cat_type="TOOL",
-                cat_label=u"⚡ Lệnh",
-                sub_category=u"Revit Command",
-                action_type="postable",
-                payload=cmd_enum,
-                unique_key=enum_str,
-                path_display=u"Ribbon Command",
-                shortcut=u"",
-                extra_search=u"",
-                bg_color=TOOL_BG,
-                fg_color=TOOL_FG
-            ))
-            registered_keys.add(enum_str)
-    except Exception as ex:
-        logger.warning(u"Không nạp được danh sách PostableCommand: {}".format(ex))
 
     # 3. Nạp Views & Sheets từ Active Document
     try:
@@ -404,11 +502,15 @@ def load_all_items(uiapp):
     return items
 
 
+
+
 class CommandPaletteWindow(forms.WPFWindow):
     def __init__(self, xaml_file, uiapp):
         forms.WPFWindow.__init__(self, xaml_file)
         self.uiapp = uiapp
-        self.all_items = load_all_items(uiapp)
+        # Lệnh Revit nạp ngay (catalog cache); View/Sheet quét sau ở Loaded
+        # để palette mở tức thì, không chờ collector quét model.
+        self.all_items = load_command_items(uiapp)
         self.selected_item = None
         self.active_tab = "ALL"  # "ALL", "TOOL", "VIEW", "SHEET"
 
@@ -425,6 +527,7 @@ class CommandPaletteWindow(forms.WPFWindow):
 
         # Tải lịch sử dùng & tần suất
         self.recent_list, self.counts_dict = load_history()
+        self._recent_rank = {k: i for i, k in enumerate(self.recent_list)}
 
         # Tạo map unique_key -> CommandItem để tra cứu nhanh khi render Recent
         self.items_by_key = {it.UniqueKey: it for it in self.all_items}
@@ -435,6 +538,11 @@ class CommandPaletteWindow(forms.WPFWindow):
         # Hiển thị ban đầu
         self.apply_filter()
         self.SearchBox.Focus()
+
+        # Debounce timer cho tìm kiếm (tránh filter từng ký tự)
+        self._debounce_timer = DispatcherTimer()
+        self._debounce_timer.Interval = System.TimeSpan.FromMilliseconds(SEARCH_DEBOUNCE_MS)
+        self._debounce_timer.Tick += self._on_debounce_tick
 
     def _px_to_dip(self, x_px, y_px):
         """Đổi tọa độ pixel (WinForms Screen) sang DIP của WPF cho màn hình DPI cao.
@@ -475,6 +583,24 @@ class CommandPaletteWindow(forms.WPFWindow):
         """Khi cửa sổ hoàn tất render, bảo đảm vị trí chuẩn xác trên màn hình Revit."""
         self.set_bottom_position()
         self.SearchBox.Focus()
+        # Quét View/Sheet sau khi palette đã hiện (không chặn lần render đầu)
+        DispatcherTimer.CurrentDispatcher.BeginInvoke(
+            Windows.Threading.DispatcherPriority.ApplicationIdle,
+            System.Windows.Threading.DispatcherOperationCallback(self._load_doc_items),
+            None)
+
+    def _load_doc_items(self, _args=None):
+        """Nạp danh sách View/Sheet (deferred) rồi làm mới kết quả nếu đang trống."""
+        try:
+            doc_items = load_document_items(self.uiapp)
+            if doc_items:
+                self.all_items.extend(doc_items)
+                self.items_by_key = {it.UniqueKey: it for it in self.all_items}
+                if not self.SearchBox.Text:
+                    self.apply_filter()
+        except Exception:
+            pass
+        return None
 
     def update_results(self, items):
         """Cập nhật danh sách và tự động chọn dòng DƯỚI CÙNG (cái mới nhất / ưu tiên nhất)."""
@@ -611,12 +737,19 @@ class CommandPaletteWindow(forms.WPFWindow):
                 return
 
             query_norm = strip_accents(query_str)
+            query_ns = nospace(query_norm)   # "auto datum" -> "autodatum"
             tokens = query_norm.split()
 
             matches = []
             for item in base_items:
                 s_key = item._search_key
-                if all(t in s_key for t in tokens):
+                key_ns = getattr(item, "_key_nospace", u"")
+                name_acr = getattr(item, "_acronym", u"")
+                ok = all(t in s_key for t in tokens)
+                if not ok and query_ns:
+                    # gõ dính ("autodatum") hoặc viết tắt ("ad") vẫn phải lọt qua cổng lọc
+                    ok = query_ns in key_ns or query_ns == name_acr
+                if ok:
                     score = 0
                     item_name_norm = item._name_norm
                     item_sc_norm = item._sc_norm
@@ -634,6 +767,11 @@ class CommandPaletteWindow(forms.WPFWindow):
                         score += 300
                     elif query_norm in item_name_norm:
                         score += 150
+                    # Khớp kiểu gõ tắt: "autodatum" (bỏ dấu cách) hoặc "ad" (viết tắt)
+                    elif query_ns and query_ns in item._name_nospace:
+                        score += 130
+                    elif query_ns and query_ns == item._acronym:
+                        score += 110
 
                     # 2. ƯU TIÊN #1: CÓ PHÍM TẮT SẴN TRONG REVIT (+500 ĐIỂM)
                     if item.Shortcut:
@@ -641,7 +779,7 @@ class CommandPaletteWindow(forms.WPFWindow):
 
                     # 3. ƯU TIÊN #2: LỆNH VỪA DÙNG & TẦN SUẤT SỬ DỤNG
                     if item.UniqueKey in self.recent_list:
-                        r_idx = self.recent_list.index(item.UniqueKey)
+                        r_idx = self.recent_list.index(item.UniqueKey) if not hasattr(self, "_recent_rank") else self._recent_rank[item.UniqueKey]
                         if r_idx == 0:
                             score += 350
                         elif r_idx < 4:
@@ -671,6 +809,19 @@ class CommandPaletteWindow(forms.WPFWindow):
             pass
 
     def SearchBox_TextChanged(self, sender, args):
+        # Debounce 120ms: gõ nhanh không bị vú rồi tính filter từng ký tự
+        try:
+            self._debounce_timer.Stop()
+            self._debounce_timer.Start()
+        except Exception:
+            self.apply_filter()
+
+    def _on_debounce_tick(self, sender, args):
+        try:
+            t = DispatcherTimer.CurrentDispatcher
+            t.Stop()
+        except Exception:
+            pass
         self.apply_filter()
 
     def Window_PreviewKeyDown(self, sender, args):
