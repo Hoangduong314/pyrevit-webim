@@ -513,6 +513,45 @@ def load_command_items(uiapp):
             logger.warning(u"Không ghi được catalog cache: {}".format(ex))
     else:
         _resolve_catalog_payloads(items, uiapp)
+    # Family types đã nạp trong project (scope /family)
+    try:
+        items.extend(load_family_type_items(uiapp))
+    except Exception as ex:
+        logger.warning(u"Không nạp được family type: {}".format(ex))
+    return items
+
+def load_family_type_items(uiapp):
+    """Family type đã nạp trong project (mở nhanh bằng palette)."""
+    items = []
+    FAM_BG, FAM_FG = "#1F2937", "#FBBF24"
+    try:
+        uidoc = uiapp.ActiveUIDocument
+        if not (uidoc and uidoc.Document):
+            return items
+        doc = uidoc.Document
+        from Autodesk.Revit.DB import FilteredElementCollector, FamilySymbol
+        for fs in FilteredElementCollector(doc).OfClass(FamilySymbol).ToElements():
+            try:
+                fam_name = to_unicode(fs.Family.Name)
+                type_name = to_unicode(fs.Name)
+                display = u"{} : {}".format(fam_name, type_name)
+                items.append(CommandItem(
+                    name=display,
+                    cat_type="FAMILY",
+                    cat_label=u"🧱 Family",
+                    sub_category=to_unicode(str(fs.Category.Name)) if fs.Category else u"Family",
+                    action_type="family_type",
+                    payload=fs.Id,
+                    unique_key=u"FAMILY:{}:{}".format(fam_name, type_name),
+                    path_display=u"Project Browser > Families > {}".format(fam_name),
+                    shortcut=u"",
+                    extra_search=u"family type trong project",
+                    bg_color=FAM_BG, fg_color=FAM_FG
+                ))
+            except Exception:
+                continue
+    except Exception as ex:
+        logger.warning(u"Không quét được family type: {}".format(ex))
     return items
 
 
@@ -601,6 +640,30 @@ def load_document_items(uiapp):
 
 
 
+# --- Phạm vi lọc khi gõ "/" ------------------------------------------------
+SCOPE_DEFS = [
+    (u"cmd",    "TOOL",   u"⚡ Lệnh",   u"Lệnh Revit + pyRevit"),
+    (u"view",   "VIEW",   u"👁 View",    u"Mặt bằng, 3D, mặt cắt, mặt đứng..."),
+    (u"sheet",  "SHEET",  u"📄 Sheet",  u"Bản vẽ (Sheet) trong Project Browser"),
+    (u"family", "FAMILY", u"🧱 Family", u"Family type đã nạp trong project"),
+    (u"all",    "ALL",    u"🌐 Tất cả", u"Tìm trong mọi loại"),
+]
+SCOPE_WORDS = set([d[0] for d in SCOPE_DEFS])
+
+
+def resolve_scope(word):
+    """Trả về CategoryType ứng với tên loại (khớp đúng hoặc tiền tố duy nhất)."""
+    if not word:
+        return None
+    w = strip_accents(word).lower()
+    if w in SCOPE_WORDS:
+        return [d[1] for d in SCOPE_DEFS if d[0] == w][0]
+    hits = [d for d in SCOPE_DEFS if d[0].startswith(w)]
+    if len(hits) == 1:
+        return hits[0][1]
+    return None
+
+
 class CommandPaletteWindow(forms.WPFWindow):
     def __init__(self, xaml_file, uiapp):
         forms.WPFWindow.__init__(self, xaml_file)
@@ -633,6 +696,7 @@ class CommandPaletteWindow(forms.WPFWindow):
         # Tải lịch sử dùng & tần suất
         self.recent_list, self.counts_dict = load_history()
         self._recent_rank = {k: i for i, k in enumerate(self.recent_list)}
+        self._autosuggest_pending = None  # lưu item đang chờ Tab
 
         # Tạo map unique_key -> CommandItem để tra cứu nhanh khi render Recent
         self.items_by_key = {it.UniqueKey: it for it in self.all_items}
@@ -752,6 +816,54 @@ class CommandPaletteWindow(forms.WPFWindow):
         except Exception:
             pass
 
+    def accept_autosuggest(self):
+        """Tab: chọn loại đang highlight trong menu /, hoặc xác nhận scope /cmd <từ>. Dòng dưới cùng là ưu tiên nhất."""
+        try:
+            sel = self.ResultsList.SelectedItem
+            if sel and getattr(sel, "ActionType", None) == "filter_type":
+                tab = sel.Payload if sel.Payload != "ALL" else "ALL"
+                self.active_tab = tab
+                self.set_tab_styles()
+                self.SearchBox.Text = u"/" + sel.UniqueKey.split(":", 1)[1].lower() + u" "
+                self._autosuggest_pending = None
+                self.apply_filter()
+                self.SearchBox.Focus()
+            elif getattr(self, '_autosuggest_pending', None):
+                # "/" đã hiện menu nhưng chưa chọn: chọn dòng dưới cùng (mới nhất)
+                items = list(self.ResultsList.Items)
+                if items:
+                    last = items[-1]
+                    self.active_tab = last.Payload
+                    self.set_tab_styles()
+                    self.SearchBox.Text = u"/" + last.UniqueKey.split(":", 1)[1].lower() + u" "
+                    self._autosuggest_pending = None
+                    self.apply_filter()
+                    self.SearchBox.Focus()
+        except Exception as ex:
+            log_error(u"accept_autosuggest: {}".format(ex))
+
+    def get_type_suggestions(self, rest=u""):
+        """Danh sách loại đối tượng gợi ý khi gõ /... (Tab để xác nhận)."""
+        out = []
+        r = strip_accents(rest).lower() if rest else u""
+        for word, tab_type, label, desc in SCOPE_DEFS:
+            if r and not word.startswith(r):
+                continue
+            out.append(CommandItem(
+                name=u"/{} — {}".format(word, label),
+                cat_type="FILTER",
+                cat_label=u"LOẠI",
+                sub_category=desc,
+                action_type="filter_type",
+                payload=tab_type,
+                unique_key=u"FILTERTYPE:{}".format(tab_type),
+                path_display=u"Gõ tiếp sau /{} hoặc Tab để chọn".format(word),
+                shortcut=u"TAB",
+                extra_search=u"slash filter scope " + word,
+                bg_color="#312E81", fg_color="#A5B4FC"
+            ))
+        return out
+
     def get_initial_suggestions(self, base_items):
         """Khi SearchBox trống:
         Thứ tự xếp từ trên xuống dưới sao cho LỆNH MỚI NHẤT / HAY DÙNG NHẤT nằm ở DƯỚI CÙNG:
@@ -805,6 +917,24 @@ class CommandPaletteWindow(forms.WPFWindow):
             raw_query = text.strip() if text else u""
             tab_filter = self.active_tab
             query_str = raw_query
+            self._autosuggest_pending = None  # reset trước mỗi gõ mới
+
+            # Gõ "/" để chọn loại đối tượng: /cmd /view /sheet /family /all
+            if raw_query.startswith(u"/"):
+                body = raw_query[1:]
+                parts = body.split(None, 1)
+                head = parts[0].lower() if parts else u""
+                tail = parts[1].strip() if len(parts) > 1 else u""
+                scope = resolve_scope(head)
+                if scope and (len(parts) > 1 or head in SCOPE_WORDS):
+                    # Đã chọn xong loại -> lọc trong phạm vi đó
+                    tab_filter = scope
+                    query_str = tail
+                else:
+                    # Đang gõ tên loại -> hiện menu loại, Tab để xác nhận
+                    self._autosuggest_pending = "MENU"
+                    self.update_results(self.get_type_suggestions(head))
+                    return
 
             if raw_query.startswith(u"v:") or raw_query.startswith(u"view:"):
                 tab_filter = "VIEW"
@@ -817,7 +947,8 @@ class CommandPaletteWindow(forms.WPFWindow):
                 query_str = re.sub(r'^(t|cmd):', '', raw_query).strip()
 
             if tab_filter == "ALL":
-                base_items = self.all_items
+                # ALL: lệnh + view + sheet (KHÔNG gồm family type, tránh phình list)
+                base_items = [it for it in self.all_items if it.CategoryType != "FAMILY"]
             else:
                 base_items = [it for it in self.all_items if it.CategoryType == tab_filter]
 
@@ -901,6 +1032,35 @@ class CommandPaletteWindow(forms.WPFWindow):
         # Lọc trực tiếp: khoá tìm kiếm đã chuẩn hoá sẵn + cache catalog nên
         # đủ nhanh, không cần timer (timer/Dispatcher callback từng làm bung Revit).
         self.apply_filter()
+        self.update_ghost_text()
+
+    def update_ghost_text(self):
+        """Hiện ghost text gợi ý hoàn thành scope sau chữ "/" đang gõ."""
+        try:
+            ghost = getattr(self, "GhostText", None)
+            typed = getattr(self, "GhostTyped", None)
+            rest_run = getattr(self, "GhostRest", None)
+            if not (ghost and typed and rest_run):
+                return
+            text = self.SearchBox.Text or u""
+            if text.startswith(u"/"):
+                head = text[1:].split(" ")[0].lower() if len(text) > 1 else u""
+                typed.Text = u"/" + text[1:text.index(" ")] if " " in text else text
+                full = u""
+                for d in SCOPE_DEFS:
+                    word = d[0]
+                    if word.startswith(head):
+                        full = word
+                        break
+                if full and len(full) > len(head):
+                    rest_run.Text = full[len(head):]
+                    ghost.Visibility = Windows.Visibility.Visible
+                else:
+                    ghost.Visibility = Windows.Visibility.Collapsed
+            else:
+                ghost.Visibility = Windows.Visibility.Collapsed
+        except Exception:
+            pass
 
     def Window_PreviewKeyDown(self, sender, args):
         """Bắt phím toàn cục trên toàn cửa sổ (bất kể focus đang ở ô gõ hay danh sách kết quả)."""
@@ -914,7 +1074,11 @@ class CommandPaletteWindow(forms.WPFWindow):
                 self.Close()
                 args.Handled = True
             elif args.Key == Input.Key.Tab:
-                self.cycle_tab()
+                # Tab = xác nhận autosuggest (menu loại "/"); không có gợi ý thì đổi tab
+                if getattr(self, '_autosuggest_pending', None):
+                    self.accept_autosuggest()
+                else:
+                    self.cycle_tab()
                 args.Handled = True
             elif args.Key == Input.Key.Up:
                 if self.ResultsList.SelectedIndex > 0:
@@ -938,9 +1102,15 @@ class CommandPaletteWindow(forms.WPFWindow):
 
     def execute_selected(self):
         try:
-            if self.ResultsList.SelectedItem:
-                self.selected_item = self.ResultsList.SelectedItem
-                self.Close()
+            sel = self.ResultsList.SelectedItem
+            if sel is None:
+                return
+            if getattr(sel, "ActionType", "") == "filter_type":
+                # Đang ở menu loại "/": chọn loại rồi tiếp tục gõ, không đóng
+                self.accept_autosuggest()
+                return
+            self.selected_item = sel
+            self.Close()
         except Exception:
             pass
 
@@ -961,6 +1131,7 @@ def record_usage(item, recent_list, counts_dict):
 def main():
     """Hàm chạy chính của Command Palette."""
     from Autodesk.Revit.UI import RevitCommandId
+    from Autodesk.Revit.DB import PostableCommand
 
     uiapp = __revit__
     xaml_file = script.get_bundle_file('ui.xaml')
@@ -1014,6 +1185,24 @@ def main():
                     record_usage(item, palette.recent_list, palette.counts_dict)
             except Exception as ex:
                 forms.alert(u"Không thể mở View/Sheet: {}".format(ex), title=u"Command Palette")
+
+        # 4. Family type: mở Family Editor để sửa
+        elif item.ActionType == "family_type":
+            try:
+                uidoc = uiapp.ActiveUIDocument
+                if uidoc:
+                    doc = uidoc.Document
+                    from Autodesk.Revit.DB import FamilySymbol
+                    fs_elem = doc.GetElement(item.Payload)
+                    if fs_elem is None:
+                        forms.alert(u"Family type không còn tồn tại.", title=u"Command Palette")
+                    elif fs_elem.Family is not None and fs_elem.Family.IsInPlace:
+                        forms.alert(u"Family in-place không mở Family Editor được.", title=u"Command Palette")
+                    else:
+                        doc.EditFamily(fs_elem.Family)
+                        record_usage(item, palette.recent_list, palette.counts_dict)
+            except Exception as ex:
+                forms.alert(u"Không mở được Family Editor: {}".format(ex), title=u"Command Palette")
 
 
 if __name__ == '__main__':

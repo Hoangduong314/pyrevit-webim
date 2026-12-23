@@ -256,6 +256,13 @@
                                    VerticalAlignment="Center"
                                    Margin="2,0,0,0"
                                    IsHitTestVisible="False"/>
+                        <TextBlock x:Name="GhostText"
+                                   Visibility="Collapsed"
+                                   FontSize="13.5"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   Margin="2,0,0,0"
+                                   IsHitTestVisible="False"><Run x:Name="GhostTyped" Foreground="#00000000"/><Run x:Name="GhostRest" Foreground="#5B6B85"/></TextBlock>
                         <TextBox x:Name="SearchBox"
                                  Background="Transparent"
                                  BorderThickness="0"
