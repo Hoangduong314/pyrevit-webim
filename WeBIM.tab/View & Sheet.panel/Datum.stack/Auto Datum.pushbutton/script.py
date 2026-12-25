@@ -4,18 +4,31 @@ __doc__ = """
 AUTO DATUM:
 - Integrates Grid Extent, Level Extent, and Quick Dim into a single tool.
 """
-from pyrevit import revit, DB, forms, script
-logger = script.get_logger()
+from pyrevit import revit, DB, forms
+from System.Collections.Generic import List
+
+_PENDING_ERRORS = []
 
 
 def report_error(msg):
-    """Chỉ gọi khi CÓ LỖI: ghi log và in ra Output để pyRevit bật cửa sổ báo lỗi."""
+    """Chỉ gọi khi CÓ LỖI: gom thông báo, KHÔNG in ra Output (tránh bật cửa sổ console).
+    Cuối main() sẽ hiện 1 popup duy nhất nếu có lỗi."""
     try:
-        logger.error(msg)
+        _PENDING_ERRORS.append(msg)
     except Exception:
         pass
-    print(msg)
-from System.Collections.Generic import List
+
+
+def flush_errors():
+    """Hiện popup lỗi (nếu có). Không lỗi thì im lặng tuyệt đối."""
+    if not _PENDING_ERRORS:
+        return
+    msg = u"\n\n".join(_PENDING_ERRORS)
+    try:
+        forms.alert(msg, title="Auto Datum")
+    except Exception:
+        pass
+    del _PENDING_ERRORS[:]
 
 doc = revit.doc
 uidoc = revit.uidoc
@@ -276,14 +289,11 @@ def _solve_bubble_targets(entries):
             target[idx] = best[idx]
     return target
 
-GRID_ELBOW_DEBUG = False  # tắt: không print debug ra Output khi thành công
+GRID_ELBOW_DEBUG = False  # tắt: không ghi gì ra Output khi thành công
 
 def _dbg(msg):
-    if GRID_ELBOW_DEBUG:
-        try:
-            print(msg)
-        except:
-            pass
+    # Cố ý không in ra Output: pyRevit sẽ bật cửa sổ console nếu có bất kỳ output nào.
+    pass
 
 def _xyz_on_line(anchor_loc, end_loc, t):
     return anchor_loc + (end_loc - anchor_loc) * t
@@ -1699,6 +1709,8 @@ def main():
     except:
         import traceback
         report_error(u"Lỗi hệ thống hoặc lỗi giao diện:\n" + traceback.format_exc())
+    finally:
+        flush_errors()
 
 if __name__ == '__main__':
     main()
