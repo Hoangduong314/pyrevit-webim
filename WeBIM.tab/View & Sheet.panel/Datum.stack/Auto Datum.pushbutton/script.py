@@ -570,6 +570,87 @@ def run_grid_extent(sheet_offset_mm, snap_top_zero, auto_elbow=False):
         report_error(u"Error Grid Extent:")
         report_error(u"Traceback: " + traceback.format_exc())
 
+# --- KEEP OUTER BUBBLES (ẩn bong bóng trục giữa, chỉ giữ 4 trục ngoài cùng) ---
+def _grid_dir_and_pos(grid, view, right, up):
+    """(pos_ngang, pos_dọc, is_horizontal) của grid theo hệ view; None nếu lỗi."""
+    try:
+        curve = grid.Curve
+        p0 = curve.GetEndPoint(0)
+        p1 = curve.GetEndPoint(1)
+    except:
+        return None
+    d = p1 - p0
+    dx = abs(d.DotProduct(right))
+    dy = abs(d.DotProduct(up))
+    mid = p0 + (d * 0.5)
+    return mid.DotProduct(right), mid.DotProduct(up), (dx >= dy)
+
+
+def run_keep_outer_bubbles():
+    """Chỉ cho view được chọn (hoặc view đang mở nếu không chọn):
+    giữ bubble của 4 đường grid ngoài cùng (trái, phải, dưới, trên), ẩn bubble các grid ở giữa."""
+    views = grid_get_views_smart()
+    if not views:
+        # Không có view phù hợp: bỏ qua im lặng
+        return
+
+    t = DB.Transaction(doc, "Hide Inner Grid Bubbles")
+    t.Start()
+    try:
+        for view in views:
+            try:
+                right = view.RightDirection
+                up = view.UpDirection
+            except:
+                continue
+
+            grids = DB.FilteredElementCollector(doc, view.Id).OfClass(DB.Grid).ToElements()
+            vert_items = []   # (x trong view, grid)
+            horiz_items = []  # (y trong view, grid)
+            for grid in grids:
+                info = _grid_dir_and_pos(grid, view, right, up)
+                if not info:
+                    continue
+                pos_x, pos_y, is_h = info
+                if is_h:
+                    horiz_items.append((pos_y, grid))
+                else:
+                    vert_items.append((pos_x, grid))
+
+            keep_ids = set()
+            if vert_items:
+                vert_items.sort(key=lambda it: it[0])
+                keep_ids.add(get_id_value(vert_items[0][1].Id))   # trái cùng
+                keep_ids.add(get_id_value(vert_items[-1][1].Id))  # phải cùng
+            if horiz_items:
+                horiz_items.sort(key=lambda it: it[0])
+                keep_ids.add(get_id_value(horiz_items[0][1].Id))   # dưới cùng
+                keep_ids.add(get_id_value(horiz_items[-1][1].Id))  # trên cùng
+
+            for grid in grids:
+                is_kept = get_id_value(grid.Id) in keep_ids
+                for end in (DB.DatumEnds.End0, DB.DatumEnds.End1):
+                    try:
+                        # Bubble chỉ ẩn/hiện được khi extent là view-specific
+                        grid.SetDatumExtentType(end, view, DB.DatumExtentType.ViewSpecific)
+                    except:
+                        pass
+                    try:
+                        if is_kept:
+                            grid.ShowBubbleInView(end, view)
+                        else:
+                            grid.HideBubbleInView(end, view)
+                    except:
+                        pass
+        t.Commit()
+        doc.Regenerate()
+    except:
+        import traceback
+        t.RollBack()
+        report_error(u"Error Hide Inner Grid Bubbles:")
+        report_error(u"Traceback: " + traceback.format_exc())
+
+
 # --- LEVEL EXTENT SPECIFIC ---
 def level_get_views_smart():
     sel_ids = uidoc.Selection.GetElementIds()
@@ -1638,6 +1719,7 @@ class AutoDatumWindow(forms.WPFWindow):
         self.grid_top_zero = False
         self.grid_auto_elbow = False
         self.level_left_zero = False
+        self.keep_outer_bubbles = False
         self.offset_mm = 12.0
         self.section_offset_mm = 12.0
         self.is_cancelled = True
@@ -1673,6 +1755,7 @@ class AutoDatumWindow(forms.WPFWindow):
         self.grid_top_zero = self.chkGridTop.IsChecked == True
         self.grid_auto_elbow = self.chkGridElbow.IsChecked == True
         self.level_left_zero = self.chkLevelLeft.IsChecked == True
+        self.keep_outer_bubbles = self.chkOuterBubble.IsChecked == True
         self.is_cancelled = False
         self.Close()
 
@@ -1692,10 +1775,13 @@ def main():
         grid_top_zero = window.grid_top_zero
         grid_auto_elbow = window.grid_auto_elbow
         level_left_zero = window.level_left_zero
+        keep_outer_bubbles = window.keep_outer_bubbles
         offset_mm = window.offset_mm
         section_offset_mm = window.section_offset_mm
 
         # Execute sequentially
+        if keep_outer_bubbles:
+            run_keep_outer_bubbles()
         if run_grid:
             run_grid_extent(offset_mm, grid_top_zero, grid_auto_elbow)
         if run_level:

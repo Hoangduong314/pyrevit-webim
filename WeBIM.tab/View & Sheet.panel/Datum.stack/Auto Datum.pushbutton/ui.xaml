@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Auto Datum - Tùy Chỉnh" Height="550" Width="400" WindowStartupLocation="CenterScreen" 
+        Title="Auto Datum - Tùy Chỉnh" Height="600" Width="400" WindowStartupLocation="CenterScreen" 
         Background="#FFFFFF" ResizeMode="NoResize" ShowInTaskbar="False">
     <Window.Resources>
         <Style TargetType="CheckBox">
@@ -48,7 +48,10 @@
                 </CheckBox.LayoutTransform>
             </CheckBox>
             <CheckBox x:Name="chkSection" Content="✂️ Cắt Đường Mặt Cắt (Section Extent)" IsChecked="True" Margin="0,0,0,15" FontSize="12.5" Foreground="#333333"/>
-            <CheckBox x:Name="chkDim" Content="📝 Tự động Dim (Quick Dim)" IsChecked="True" Margin="0,0,0,18" FontSize="12.5" Foreground="#333333"/>
+            <CheckBox x:Name="chkDim" Content="📝 Tự động Dim (Quick Dim)" IsChecked="True" Margin="0,0,0,12" FontSize="12.5" Foreground="#333333"/>
+            <CheckBox x:Name="chkOuterBubble" IsChecked="False" Margin="0,0,0,18" FontSize="11" Foreground="#555555">
+                <TextBlock Text="🔘 Chỉ giữ bong bóng 4 trục ngoài cùng, ẩn bong bóng trục giữa (chỉ view được chọn)" TextWrapping="Wrap" Width="345"/>
+            </CheckBox>
 
             <Border BorderBrush="#E0E0E0" BorderThickness="0,1,0,0" Padding="0,14,0,0">
                 <StackPanel>
