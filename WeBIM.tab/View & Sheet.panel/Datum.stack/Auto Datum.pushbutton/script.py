@@ -19,6 +19,19 @@ def report_error(msg):
         pass
 
 
+def _rollback_quiet(trans):
+    """RollBack an toàn: chỉ gọi khi transaction đang Started (tránh lỗi
+    'The transaction has not been started yet' che mất lỗi gốc)."""
+    try:
+        if trans.HasStarted() and not trans.HasEnded():
+            trans.RollBack()
+    except:
+        try:
+            trans.RollBack()
+        except:
+            pass
+
+
 def flush_errors():
     """Hiện popup lỗi (nếu có). Không lỗi thì im lặng tuyệt đối."""
     if not _PENDING_ERRORS:
@@ -566,9 +579,10 @@ def run_grid_extent(sheet_offset_mm, snap_top_zero, auto_elbow=False):
         t.Commit()
     except:
         import traceback
-        t.RollBack()
+        tb = traceback.format_exc()
+        _rollback_quiet(t)
         report_error(u"Error Grid Extent:")
-        report_error(u"Traceback: " + traceback.format_exc())
+        report_error(u"Traceback: " + tb)
 
 # --- KEEP OUTER BUBBLES (ẩn bong bóng trục giữa, chỉ giữ 4 trục ngoài cùng) ---
 def _grid_dir_and_pos(grid, view, right, up):
@@ -595,8 +609,8 @@ def run_keep_outer_bubbles():
         return
 
     t = DB.Transaction(doc, "Hide Inner Grid Bubbles")
-    t.Start()
     try:
+        t.Start()
         for view in views:
             try:
                 right = view.RightDirection
@@ -642,13 +656,14 @@ def run_keep_outer_bubbles():
                             grid.HideBubbleInView(end, view)
                     except:
                         pass
-        t.Commit()
         doc.Regenerate()
+        t.Commit()
     except:
         import traceback
-        t.RollBack()
+        tb = traceback.format_exc()
+        _rollback_quiet(t)
         report_error(u"Error Hide Inner Grid Bubbles:")
-        report_error(u"Traceback: " + traceback.format_exc())
+        report_error(u"Traceback: " + tb)
 
 
 # --- LEVEL EXTENT SPECIFIC ---
@@ -830,9 +845,10 @@ def run_level_extent(sheet_offset_mm, snap_left_zero=False):
         t.Commit()
     except:
         import traceback
-        t.RollBack()
+        tb = traceback.format_exc()
+        _rollback_quiet(t)
         report_error(u"Error Level Extent:")
-        report_error(u"Traceback: " + traceback.format_exc())
+        report_error(u"Traceback: " + tb)
 
 # --- QUICK DIM SPECIFIC ---
 DEFAULT_LINE_SNAP_MM = 8.0
@@ -1445,12 +1461,13 @@ def run_quick_dim(offset_mm=12.0):
         if created_total:
             transaction.Commit()
         else:
-            transaction.RollBack()
+            _rollback_quiet(transaction)
     except:
         import traceback
-        transaction.RollBack()
+        tb = traceback.format_exc()
+        _rollback_quiet(transaction)
         report_error(u"Error Quick Dim:")
-        report_error(u"Traceback: " + traceback.format_exc())
+        report_error(u"Traceback: " + tb)
 
 # --- SECTION EXTENT SPECIFIC ---
 _SECTION_NATIVE_API = None
@@ -1702,9 +1719,10 @@ def run_section_extent(sheet_offset_mm, snap_top_zero=False, snap_left_zero=Fals
         t.Commit()
     except:
         import traceback
-        t.RollBack()
+        tb = traceback.format_exc()
+        _rollback_quiet(t)
         report_error(u"Error Section Extent:")
-        report_error(u"Traceback: " + traceback.format_exc())
+        report_error(u"Traceback: " + tb)
 
 # --- MAIN UI AND EXECUTION ---
 import os
