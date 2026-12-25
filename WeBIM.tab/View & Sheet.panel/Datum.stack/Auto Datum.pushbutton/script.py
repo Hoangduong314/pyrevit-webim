@@ -438,7 +438,7 @@ def _apply_grid_elbow_shifts(items, view, v_trans, is_vertical_grid):
 def run_grid_extent(sheet_offset_mm, snap_top_zero, auto_elbow=False):
     views = grid_get_views_smart()
     if not views:
-        report_error(u"No valid View found for Grid Extent.")
+        # Không có view phù hợp với Grid Extent: bỏ qua im lặng, không báo gì
         return
 
     t = DB.Transaction(doc, "Adjust Grids Extent")
@@ -633,7 +633,7 @@ def get_related_dependent_views(view):
 def run_level_extent(sheet_offset_mm, snap_left_zero=False):
     views = level_get_views_smart()
     if not views:
-        report_error(u"No valid View found for Level Extent.")
+        # Đang ở mặt bằng (view ngang) thì không xét Level: bỏ qua im lặng, không báo gì
         return
 
     t = DB.Transaction(doc, "Adjust Levels")
@@ -1332,7 +1332,7 @@ def create_vertical_view_dimensions(view, crop_transform, detail_offset, total_o
 def run_quick_dim(offset_mm=12.0):
     views = dim_get_target_views()
     if not views:
-        report_error(u"No valid view found for Quick Dim.")
+        # Không có view hỗ trợ dim: bỏ qua im lặng
         return
 
     created_total = 0
@@ -1549,7 +1549,7 @@ def _solve_section_segment_crop(pA, pB, v_trans, x_min, x_max, y_min, y_max):
 def run_section_extent(sheet_offset_mm, snap_top_zero=False, snap_left_zero=False):
     views = grid_get_views_smart()
     if not views:
-        report_error(u"No valid View found for Section Extent.")
+        # Không có view phù hợp: bỏ qua im lặng
         return
 
     api = _get_section_native_api()
