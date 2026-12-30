@@ -545,6 +545,19 @@ def load_command_items(ks_file, postable_pairs=None):
     return items
 
 
+def warm_catalog(ks_file, postable_pairs=None):
+    """Dựng sẵn cache catalog nếu chưa có/hết hạn (dùng cho hook doc-opened).
+    Không nạp lại cache đã hợp lệ; trả True nếu vừa dựng mới."""
+    if _catalog_cache_valid(ks_file):
+        return False
+    items = load_all_items(ks_file, postable_pairs)
+    try:
+        _save_catalog(items, ks_file)
+    except Exception as ex:
+        log_error(u"Không ghi được catalog cache: {}".format(ex))
+    return True
+
+
 def collect_document_raw(uiapp, budget_s=1.0):
     """Đọc dữ liệu View/Sheet/Family trong API context (chỉ chuỗi + tham chiếu).
     Chạy TRƯỚC khi mở cửa sổ, giới hạn thời gian (budget_s) để mô hình lớn
