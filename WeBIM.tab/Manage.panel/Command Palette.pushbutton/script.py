@@ -1131,7 +1131,6 @@ def record_usage(item, recent_list, counts_dict):
 def main():
     """Hàm chạy chính của Command Palette."""
     from Autodesk.Revit.UI import RevitCommandId
-    from Autodesk.Revit.DB import PostableCommand
 
     uiapp = __revit__
     xaml_file = script.get_bundle_file('ui.xaml')
