@@ -21,6 +21,7 @@ from Autodesk.Revit.DB import (
     Transaction, ElementId, FilteredElementCollector, Material,
     WallType, FloorType, CeilingType, RoofType, WallKind,
     CompoundStructure, CompoundStructureLayer, MaterialFunctionAssignment,
+    Element, BuiltInParameter,
 )
 from pyrevit import revit, forms
 
@@ -79,6 +80,41 @@ def _id_int(eid):
 
 def _is_valid_id(eid):
     return eid is not None and _id_int(eid) != -1
+
+
+def _el_name(el):
+    """Safe name for elements AND element types.
+
+    IronPython + Revit quirk: reading ElementType.Name raises
+    AttributeError ("Name") because the setter hides the getter, so fall
+    back to the Element.Name property getter, then to the 'Type Name' param.
+    """
+    if el is None:
+        return u''
+    try:
+        nm = el.Name
+        if nm:
+            return u"{}".format(nm)
+    except Exception:
+        pass
+    try:
+        nm = Element.Name.GetValue(el)
+        if nm:
+            return u"{}".format(nm)
+    except Exception:
+        pass
+    try:
+        prm = el.get_Parameter(BuiltInParameter.ALL_MODEL_TYPE_NAME)
+        if prm is not None:
+            nm = prm.AsString()
+            if nm:
+                return u"{}".format(nm)
+    except Exception:
+        pass
+    try:
+        return u"{}".format(el)
+    except Exception:
+        return u''
 
 
 def _kind_of_type(type_el):
@@ -157,7 +193,7 @@ def source_entries():
             if layers is None:
                 continue
             total_mm = sum(_layer_width(l) for l in layers) * FT_TO_MM
-            entries.append((order, t.Name or u'', cat_label, len(layers), total_mm, t, layers, kind))
+            entries.append((order, _el_name(t), cat_label, len(layers), total_mm, t, layers, kind))
     entries.sort(key=lambda e: (e[0], (e[1] or u'').lower()))
     return entries
 
@@ -175,7 +211,7 @@ def _default_material_id():
     try:
         mats = list(FilteredElementCollector(doc).OfClass(Material))
         if mats:
-            mats.sort(key=lambda m: (m.Name or u'').lower())
+            mats.sort(key=lambda m: _el_name(m).lower())
             return mats[0].Id
     except Exception:
         pass
@@ -264,7 +300,7 @@ def _base_type(cls, kind):
         candidates.append(t)
     if not candidates:
         return None
-    candidates.sort(key=lambda t: (t.Name or u'').lower())
+    candidates.sort(key=lambda t: _el_name(t).lower())
     return candidates[0]
 
 
@@ -272,7 +308,7 @@ def _unique_type_name(cls, base_name):
     used = set()
     for t in FilteredElementCollector(doc).OfClass(cls):
         try:
-            used.add((t.Name or u'').lower())
+            used.add(_el_name(t).lower())
         except Exception:
             pass
     name = base_name
@@ -291,11 +327,11 @@ def create_target_type(kind, src_type, specs):
     base = _base_type(cls, kind)
     if base is None:
         return None, u"Kh\u00f4ng c\u00f3 lo\u1ea1i {} n\u00e0o trong m\u00f4 h\u00ecnh \u0111\u1ec3 l\u00e0m m\u1eabu nh\u00e2n b\u1ea3n.".format(label)
-    base_name = u"{} - {}".format(src_type.Name or u'', KIND_SUFFIX[kind])
+    base_name = u"{} - {}".format(_el_name(src_type), KIND_SUFFIX[kind])
     new_name = _unique_type_name(cls, base_name)
     dup = base.Duplicate(new_name)
     if dup is None:
-        return None, u"Kh\u00f4ng nh\u00e2n b\u1ea3n \u0111\u01b0\u1ee3c lo\u1ea1i {} t\u1eeb '{}'.".format(label, base.Name)
+        return None, u"Kh\u00f4ng nh\u00e2n b\u1ea3n \u0111\u01b0\u1ee3c lo\u1ea1i {} t\u1eeb '{}'.".format(label, _el_name(base))
     new_type = doc.GetElement(dup.Id)
     if new_type is None:
         return None, u"Kh\u00f4ng t\u00ecm th\u1ea5y lo\u1ea1i {} v\u1eeba nh\u00e2n b\u1ea3n.".format(label)
@@ -336,11 +372,12 @@ def main():
             return
         src_type, src_layers, src_kind = by_display[chosen]
 
+    src_name = _el_name(src_type)
     src_total_mm = sum(_layer_width(l) for l in src_layers) * FT_TO_MM
     options = [o[0] for o in TARGET_OPTIONS]
     choice = forms.CommandSwitchWindow.show(
         options,
-        message=u"T\u1ea1o lo\u1ea1i m\u1edbi t\u1eeb c\u1ea5u t\u1ea1o c\u1ee7a: " + (src_type.Name or u''),
+        message=u"T\u1ea1o lo\u1ea1i m\u1edbi t\u1eeb c\u1ea5u t\u1ea1o c\u1ee7a: " + src_name,
         submessage=u"{} l\u1edbp  |  {:.0f} mm".format(len(src_layers), src_total_mm),
     )
     if not choice:
@@ -353,7 +390,7 @@ def main():
 
     for kind in kinds:
         label = KIND_LABEL[kind]
-        trans = Transaction(doc, u"T\u1ea1o lo\u1ea1i {} t\u1eeb '{}'".format(label, src_type.Name or u''))
+        trans = Transaction(doc, u"T\u1ea1o lo\u1ea1i {} t\u1eeb '{}'".format(label, src_name))
         try:
             specs = _layer_specs(src_layers, kind, default_mat)
             trans.Start()
@@ -365,7 +402,7 @@ def main():
                 continue
             doc.Regenerate()
             trans.Commit()
-            created.append((label, new_type.Name))
+            created.append((label, _el_name(new_type)))
         except Exception as ex:
             tb = traceback.format_exc()
             if trans.HasStarted() and not trans.HasEnded():
@@ -375,7 +412,7 @@ def main():
     lines = []
     if created:
         lines.append(u"\u0110\u00e3 t\u1ea1o {} lo\u1ea1i m\u1edbi t\u1eeb '{}' ({} l\u1edbp, {:.0f} mm):".format(
-            len(created), src_type.Name or u'', len(src_layers), src_total_mm))
+            len(created), src_name, len(src_layers), src_total_mm))
         for label, nm in created:
             lines.append(u"  \u2022 {}: {}".format(label, nm))
     if errors:
