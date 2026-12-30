@@ -30,6 +30,7 @@ import os
 import re
 import sys
 import json
+import time
 import codecs
 import traceback
 import unicodedata
@@ -51,8 +52,16 @@ except Exception:
 
 import System
 from System.Windows.Forms import Screen
+try:
+    from System.Windows.Threading import DispatcherPriority
+except Exception:
+    DispatcherPriority = None
 from pyrevit import framework, forms, script
 from pyrevit.framework import Windows, Input
+
+# Cache enum CLR: tránh truy cập attribute .NET lặp lại cho từng item
+VIS_VISIBLE = Windows.Visibility.Visible
+VIS_COLLAPSED = Windows.Visibility.Collapsed
 
 
 try:
@@ -71,13 +80,18 @@ HISTORY_FILE = os.path.join(os.environ.get('APPDATA', ''), 'pyRevit', 'command_p
 
 # Cache danh sách lệnh Revit (dựng từ KeyboardShortcuts.xml + PostableCommand)
 CATALOG_FILE = os.path.join(os.environ.get('APPDATA', ''), 'pyRevit', 'command_palette_catalog.json')
-CATALOG_SCHEMA = 2
+CATALOG_SCHEMA = 3
 SEARCH_DEBOUNCE_MS = 120
 DOC_SCAN_DELAY_MS = 80
+
+# Lệnh thoát Revit: KHÔNG đưa vào palette để bấm nhầm Enter không làm Revit thoát
+BLOCKED_COMMAND_IDS = set([u"ID_APP_EXIT"])
+BLOCKED_POSTABLE = set([u"ExitRevit"])
 
 logger = script.get_logger()
 
 ERROR_LOG = os.path.join(os.environ.get('APPDATA', ''), 'pyRevit', 'command_palette_error.log')
+PERF_LOG = os.path.join(os.environ.get('APPDATA', ''), 'pyRevit', 'command_palette_perf.log')
 
 
 def log_error(text):
@@ -88,6 +102,15 @@ def log_error(text):
                 f.write(to_unicode(text) + u"\n")
             except Exception:
                 f.write(str(text) + "\n")
+    except Exception:
+        pass
+
+
+def log_perf(text):
+    """Ghi thời gian nạp từng giai đoạn để chẩn đoán khi palette còn chậm."""
+    try:
+        with open(PERF_LOG, "a") as f:
+            f.write(u"{} {}\n".format(time.strftime("%Y-%m-%d %H:%M:%S"), to_unicode(text)))
     except Exception:
         pass
 
@@ -114,6 +137,12 @@ def strip_accents(text):
         return u""
     try:
         u_text = to_unicode(text)
+        # Fast path: chuỗi ASCII (đa số tên lệnh Revit) chỉ cần lower()
+        try:
+            u_text.encode('ascii')
+            return u_text.lower()
+        except Exception:
+            pass
         u_text = unicodedata.normalize('NFD', u_text)
         return u''.join(ch for ch in u_text if unicodedata.category(ch) != 'Mn').lower()
     except Exception:
@@ -246,8 +275,8 @@ class CommandItem(object):
         self.BadgeFg = fg_color
 
         # WPF Visibility bindings trực tiếp
-        self.PathVisibility = Windows.Visibility.Visible if self.PathDisplay else Windows.Visibility.Collapsed
-        self.ShortcutVisibility = Windows.Visibility.Visible if self.Shortcut else Windows.Visibility.Collapsed
+        self.PathVisibility = VIS_VISIBLE if self.PathDisplay else VIS_COLLAPSED
+        self.ShortcutVisibility = VIS_VISIBLE if self.Shortcut else VIS_COLLAPSED
 
         if pre:
             # Dùng lại khoá đã chuẩn hoá từ cache catalog (mở palette nhanh hơn)
@@ -355,13 +384,17 @@ def _load_catalog(uiapp, ks_file):
     return items
 
 
-def _resolve_catalog_payloads(items, uiapp):
+def _resolve_catalog_payloads(items, postable_pairs=None):
     """PostableCommand enum values phải nạp lại (không serialize được)."""
     try:
-        from Autodesk.Revit.UI import PostableCommand, RevitCommandId
         cmd_map = {}
-        for cmd_enum in System.Enum.GetValues(PostableCommand):
-            cmd_map[str(cmd_enum)] = cmd_enum
+        if postable_pairs:
+            for name, cmd_enum in postable_pairs:
+                cmd_map[name] = cmd_enum
+        else:
+            from Autodesk.Revit.UI import PostableCommand
+            for cmd_enum in System.Enum.GetValues(PostableCommand):
+                cmd_map[str(cmd_enum)] = cmd_enum
         for it in items:
             if it.ActionType == "postable" and isinstance(it.Payload, basestring):
                 it.Payload = cmd_map.get(it.Payload, it.Payload)
@@ -409,24 +442,21 @@ def _save_catalog(items, ks_file):
                   separators=(",", ":"))
 
 
-def load_all_items(uiapp):
-    """Tập hợp toàn bộ danh sách lệnh kèm Ribbon Paths & Shortcuts, cộng với Views và Sheets."""
+def load_all_items(ks_file, postable_pairs=None):
+    """Tập hợp toàn bộ danh sách lệnh Revit kèm Ribbon Paths & Shortcuts."""
     items = []
     registered_keys = set()
 
     TOOL_BG, TOOL_FG = "#1E3A8A", "#93C5FD"
-    VIEW_BG, VIEW_FG = "#064E3B", "#6EE7B7"
-    SHEET_BG, SHEET_FG = "#581C87", "#D8B4FE"
 
     # 1. Đọc toàn bộ lệnh từ KeyboardShortcuts.xml
-    ks_file = find_keyboard_shortcuts_file(uiapp)
     if ks_file:
         try:
             tree = ET.parse(ks_file)
             root = tree.getroot()
             for elem in root:
                 cid = elem.attrib.get('CommandId')
-                if not cid or cid in registered_keys:
+                if not cid or cid in registered_keys or cid in BLOCKED_COMMAND_IDS:
                     continue
 
                 raw_name = elem.attrib.get('CommandName', '')
@@ -462,14 +492,16 @@ def load_all_items(uiapp):
                 ))
                 registered_keys.add(cid)
         except Exception as ex:
-            logger.warning(u"Không đọc được KeyboardShortcuts.xml: {}".format(ex))
+            log_error(u"Không đọc được KeyboardShortcuts.xml: {}".format(ex))
 
     # 2. Bổ sung các lệnh PostableCommand chưa có trong Shortcuts
     try:
-        from Autodesk.Revit.UI import PostableCommand
-        for cmd_enum in System.Enum.GetValues(PostableCommand):
-            enum_str = str(cmd_enum)
-            if enum_str in registered_keys:
+        pairs = postable_pairs
+        if pairs is None:
+            from Autodesk.Revit.UI import PostableCommand
+            pairs = [(str(e), e) for e in System.Enum.GetValues(PostableCommand)]
+        for enum_str, cmd_enum in pairs:
+            if enum_str in registered_keys or enum_str in BLOCKED_POSTABLE:
                 continue
 
             readable = re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', enum_str)
@@ -491,150 +523,165 @@ def load_all_items(uiapp):
             ))
             registered_keys.add(enum_str)
     except Exception as ex:
-        logger.warning(u"Không nạp được danh sách PostableCommand: {}".format(ex))
+        log_error(u"Không nạp được danh sách PostableCommand: {}".format(ex))
     return items
 
 
-def load_command_items(uiapp):
-    """Lệnh Revit: lấy từ cache catalog nếu còn hợp lệ, không thì dựng mới rồi lưu."""
-    items = None
-    ks_file = find_keyboard_shortcuts_file(uiapp)
+def load_command_items(ks_file, postable_pairs=None):
+    """Lệnh Revit: lấy từ cache catalog nếu còn hợp lệ, không thì dựng mới rồi lưu.
+    Không gọi Revit API (chỉ đọc XML + enum đã chuẩn bị sẵn) nên chạy được sau khi cửa sổ hiện."""
     if _catalog_cache_valid(ks_file):
         try:
-            items = _load_catalog(uiapp, ks_file)
+            items = _load_catalog(None, ks_file)
+            _resolve_catalog_payloads(items, postable_pairs)
+            return items
         except Exception as ex:
-            logger.warning(u"Không đọc được catalog cache: {}".format(ex))
-            items = None
-    if items is None:
-        items = load_all_items(uiapp)
-        try:
-            _save_catalog(items, ks_file)
-        except Exception as ex:
-            logger.warning(u"Không ghi được catalog cache: {}".format(ex))
-    else:
-        _resolve_catalog_payloads(items, uiapp)
-    # Family types đã nạp trong project (scope /family)
+            log_error(u"Không đọc được catalog cache: {}".format(ex))
+    items = load_all_items(ks_file, postable_pairs)
     try:
-        items.extend(load_family_type_items(uiapp))
+        _save_catalog(items, ks_file)
     except Exception as ex:
-        logger.warning(u"Không nạp được family type: {}".format(ex))
+        log_error(u"Không ghi được catalog cache: {}".format(ex))
     return items
 
-def load_family_type_items(uiapp):
-    """Family type đã nạp trong project (mở nhanh bằng palette)."""
-    items = []
-    FAM_BG, FAM_FG = "#1F2937", "#FBBF24"
+
+def collect_document_raw(uiapp, budget_s=1.0):
+    """Đọc dữ liệu View/Sheet/Family trong API context (chỉ chuỗi + tham chiếu).
+    Chạy TRƯỚC khi mở cửa sổ, giới hạn thời gian (budget_s) để mô hình lớn
+    không làm treo Revit; hết giờ thì dừng và đánh dấu truncated."""
+    data = {"views": [], "sheets": [], "families": [], "truncated": False}
     try:
         uidoc = uiapp.ActiveUIDocument
-        if not (uidoc and uidoc.Document):
-            return items
-        doc = uidoc.Document
-        from Autodesk.Revit.DB import FilteredElementCollector, FamilySymbol
-        for fs in FilteredElementCollector(doc).OfClass(FamilySymbol).ToElements():
+        doc = uidoc.Document if uidoc is not None else None
+    except Exception:
+        doc = None
+    if doc is None:
+        return data
+    deadline = time.time() + budget_s
+
+    try:
+        from Autodesk.Revit.DB import FilteredElementCollector, ViewSheet
+        for s in FilteredElementCollector(doc).OfClass(ViewSheet).ToElements():
+            if time.time() > deadline:
+                data["truncated"] = True
+                break
             try:
-                fam_name = to_unicode(fs.Family.Name)
-                type_name = to_unicode(fs.Name)
-                display = u"{} : {}".format(fam_name, type_name)
-                items.append(CommandItem(
-                    name=display,
-                    cat_type="FAMILY",
-                    cat_label=u"🧱 Family",
-                    sub_category=to_unicode(str(fs.Category.Name)) if fs.Category else u"Family",
-                    action_type="family_type",
-                    payload=fs.Id,
-                    unique_key=u"FAMILY:{}:{}".format(fam_name, type_name),
-                    path_display=u"Project Browser > Families > {}".format(fam_name),
-                    shortcut=u"",
-                    extra_search=u"family type trong project",
-                    bg_color=FAM_BG, fg_color=FAM_FG
-                ))
+                data["sheets"].append((to_unicode(s.SheetNumber), to_unicode(s.Name), s))
             except Exception:
                 continue
     except Exception as ex:
-        logger.warning(u"Không quét được family type: {}".format(ex))
-    return items
+        log_error(u"collect sheets: {}".format(ex))
+
+    try:
+        from Autodesk.Revit.DB import FilteredElementCollector, View, ViewType
+        skip_types = set()
+        for tname in ("DrawingSheet", "SystemBrowser", "ProjectInformation",
+                      "Internal", "ProjectBrowser", "Report", "Presheet"):
+            try:
+                skip_types.add(getattr(ViewType, tname))
+            except Exception:
+                pass
+        for v in FilteredElementCollector(doc).OfClass(View).ToElements():
+            if time.time() > deadline:
+                data["truncated"] = True
+                break
+            try:
+                if v.IsTemplate:
+                    continue
+                v_type = v.ViewType
+                if v_type in skip_types:
+                    continue
+                data["views"].append((to_unicode(v.Name), to_unicode(str(v_type)), v))
+            except Exception:
+                continue
+    except Exception as ex:
+        log_error(u"collect views: {}".format(ex))
+
+    try:
+        from Autodesk.Revit.DB import FilteredElementCollector, FamilySymbol
+        cat_cache = {}
+        for fs in FilteredElementCollector(doc).OfClass(FamilySymbol).ToElements():
+            if time.time() > deadline:
+                data["truncated"] = True
+                break
+            try:
+                fam = fs.Family
+                fam_id = fam.Id
+                cat_name = cat_cache.get(fam_id)
+                if cat_name is None:
+                    cat = fam.Category
+                    cat_name = to_unicode(str(cat.Name)) if cat is not None else u"Family"
+                    cat_cache[fam_id] = cat_name
+                data["families"].append((to_unicode(fam.Name), to_unicode(fs.Name), cat_name, fs.Id))
+            except Exception:
+                continue
+    except Exception as ex:
+        log_error(u"collect families: {}".format(ex))
+    return data
 
 
-def load_document_items(uiapp):
-    """Quét View/Sheet của tài liệu đang mở — gọi trong API context lúc mở palette."""
+def build_document_items(data):
+    """Dựng CommandItem cho View/Sheet/Family từ dữ liệu thô (thuần Python, không gọi Revit API)."""
     items = []
+    if not data:
+        return items
     VIEW_BG, VIEW_FG = "#064E3B", "#6EE7B7"
     SHEET_BG, SHEET_FG = "#581C87", "#D8B4FE"
+    FAM_BG, FAM_FG = "#1F2937", "#FBBF24"
 
-    # 3. Nạp Views & Sheets từ Active Document
-    try:
-        uidoc = uiapp.ActiveUIDocument
-        if uidoc and uidoc.Document:
-            doc = uidoc.Document
+    for number, name, sheet in data.get("sheets", []):
+        try:
+            items.append(CommandItem(
+                name=u"{} - {}".format(number, name),
+                cat_type="SHEET",
+                cat_label=u"📄 Sheet",
+                sub_category=u"Bản vẽ",
+                action_type="sheet",
+                payload=sheet,
+                unique_key=u"SHEET:{}".format(number),
+                path_display=u"Project Browser > Sheets",
+                shortcut=number,
+                extra_search=u"ban ve sheet",
+                bg_color=SHEET_BG, fg_color=SHEET_FG
+            ))
+        except Exception:
+            continue
 
-            # Quét Sheets (Bản vẽ)
-            from Autodesk.Revit.DB import FilteredElementCollector, ViewSheet, View, ViewType
-            sheet_collector = FilteredElementCollector(doc).OfClass(ViewSheet).ToElements()
-            for s in sheet_collector:
-                try:
-                    sheet_title = u"{} - {}".format(to_unicode(s.SheetNumber), to_unicode(s.Name))
-                    u_key = u"SHEET:{}".format(s.SheetNumber)
-                    items.append(CommandItem(
-                        name=sheet_title,
-                        cat_type="SHEET",
-                        cat_label=u"📄 Sheet",
-                        sub_category=u"Bản vẽ",
-                        action_type="sheet",
-                        payload=s,
-                        unique_key=u_key,
-                        path_display=u"Project Browser > Sheets",
-                        shortcut=to_unicode(s.SheetNumber),
-                        extra_search=u"ban ve sheet",
-                        bg_color=SHEET_BG,
-                        fg_color=SHEET_FG
-                    ))
-                except Exception:
-                    continue
+    for name, sub_type, v in data.get("views", []):
+        try:
+            items.append(CommandItem(
+                name=name,
+                cat_type="VIEW",
+                cat_label=u"👁 View",
+                sub_category=sub_type,
+                action_type="view",
+                payload=v,
+                unique_key=u"VIEW:{}:{}".format(sub_type, name),
+                path_display=u"Project Browser > Views > {}".format(sub_type),
+                shortcut=u"",
+                extra_search=u"view nhin goc nhin " + sub_type,
+                bg_color=VIEW_BG, fg_color=VIEW_FG
+            ))
+        except Exception:
+            continue
 
-            # Chỉ bỏ qua các loại view KHÔNG mở được; liệt kê phòng thủ vì
-            # tên enum ViewType khác nhau giữa các phiên bản Revit.
-            skip_types = set()
-            for tname in ("DrawingSheet", "SystemBrowser", "ProjectInformation",
-                          "Internal", "ProjectBrowser", "Report", "Presheet"):
-                try:
-                    skip_types.add(getattr(ViewType, tname))
-                except Exception:
-                    pass
-
-            # Quét Views (Mặt bằng, 3D, Mặt cắt, Mặt đứng...)
-            view_collector = FilteredElementCollector(doc).OfClass(View).ToElements()
-            for v in view_collector:
-                try:
-                    if v.IsTemplate:
-                        continue
-                    v_type = v.ViewType
-                    if v_type in skip_types:
-                        continue
-
-                    v_name = to_unicode(v.Name)
-                    sub_type = to_unicode(str(v_type))
-                    u_key = u"VIEW:{}:{}".format(sub_type, v_name)
-                    path_str = u"Project Browser > Views > {}".format(sub_type)
-
-                    items.append(CommandItem(
-                        name=v_name,
-                        cat_type="VIEW",
-                        cat_label=u"👁 View",
-                        sub_category=sub_type,
-                        action_type="view",
-                        payload=v,
-                        unique_key=u_key,
-                        path_display=path_str,
-                        shortcut=u"",
-                        extra_search=u"view nhin goc nhin " + sub_type,
-                        bg_color=VIEW_BG,
-                        fg_color=VIEW_FG
-                    ))
-                except Exception:
-                    continue
-    except Exception as ex:
-        logger.warning(u"Không quét được Views/Sheets trong tài liệu: {}".format(ex))
-
+    for fam_name, type_name, cat_name, fs_id in data.get("families", []):
+        try:
+            items.append(CommandItem(
+                name=u"{} : {}".format(fam_name, type_name),
+                cat_type="FAMILY",
+                cat_label=u"🧱 Family",
+                sub_category=cat_name,
+                action_type="family_type",
+                payload=fs_id,
+                unique_key=u"FAMILY:{}:{}".format(fam_name, type_name),
+                path_display=u"Project Browser > Families > {}".format(fam_name),
+                shortcut=u"",
+                extra_search=u"family type trong project",
+                bg_color=FAM_BG, fg_color=FAM_FG
+            ))
+        except Exception:
+            continue
     return items
 
 
@@ -665,20 +712,17 @@ def resolve_scope(word):
 
 
 class CommandPaletteWindow(forms.WPFWindow):
-    def __init__(self, xaml_file, uiapp):
+    def __init__(self, xaml_file, uiapp, api_data=None):
         forms.WPFWindow.__init__(self, xaml_file)
         self.uiapp = uiapp
-        # Nạp đồng bộ ngay trong API context: gọi Revit API (collector) từ
-        # Dispatcher callback làm Revit bung, nên KHÔNG defer nữa.
+        # api_data: dữ liệu thô đã đọc trong API context TRƯỚC khi mở cửa sổ
+        # (views/sheets/families/ks_file + mốc thời gian). Cửa sổ hiện ngay;
+        # việc dựng CommandItem (thuần Python, không gọi Revit API) chạy sau
+        # trong _deferred_load để không chặn UI Revit.
+        self._api_data = api_data or {}
+        self._t0 = self._api_data.get("t0", time.time())
         self.all_items = []
-        try:
-            self.all_items = load_command_items(uiapp)
-        except Exception as ex:
-            log_error(u"load_command_items: {}".format(ex))
-        try:
-            self.all_items.extend(load_document_items(uiapp))
-        except Exception as ex:
-            log_error(u"load_document_items: {}".format(ex))
+        self._loaded = False
         self.selected_item = None
         self.active_tab = "ALL"  # "ALL", "TOOL", "VIEW", "SHEET"
 
@@ -698,14 +742,19 @@ class CommandPaletteWindow(forms.WPFWindow):
         self._recent_rank = {k: i for i, k in enumerate(self.recent_list)}
         self._autosuggest_pending = None  # lưu item đang chờ Tab
 
-        # Tạo map unique_key -> CommandItem để tra cứu nhanh khi render Recent
-        self.items_by_key = {it.UniqueKey: it for it in self.all_items}
+        # Map unique_key -> CommandItem (có sau _deferred_load)
+        self.items_by_key = {}
 
         # Định vị cửa sổ neo ở đáy của ĐÚNG MÀN HÌNH mà Revit đang hiển thị
         self.set_bottom_position()
 
-        # Hiển thị ban đầu
+        # Hiển thị ban đầu (chưa có item — sẽ nạp sau khi cửa sổ hiện)
         self.apply_filter()
+        try:
+            if hasattr(self, 'TxtCount') and self.TxtCount is not None:
+                self.TxtCount.Text = u"Đang nạp lệnh..."
+        except Exception:
+            pass
         self.SearchBox.Focus()
 
 
@@ -745,7 +794,8 @@ class CommandPaletteWindow(forms.WPFWindow):
                 pass
 
     def Window_Loaded(self, sender, args):
-        """Khi cửa sổ hoàn tất render, bảo đảm vị trí chuẩn xác trên màn hình Revit."""
+        """Khi cửa sổ hoàn tất render, bảo đảm vị trí chuẩn xác trên màn hình Revit
+        rồi mới nạp dữ liệu (thuần Python) để cửa sổ hiện ngay lập tức."""
         try:
             self.set_bottom_position()
         except Exception:
@@ -754,6 +804,64 @@ class CommandPaletteWindow(forms.WPFWindow):
             self.SearchBox.Focus()
         except Exception:
             pass
+        log_perf(u"shown={:.0f}ms".format((time.time() - self._t0) * 1000.0))
+        try:
+            if DispatcherPriority is not None:
+                self.Dispatcher.BeginInvoke(
+                    DispatcherPriority.ApplicationIdle,
+                    System.Action(self._deferred_load))
+            else:
+                self._deferred_load()
+        except Exception as ex:
+            log_error(u"BeginInvoke: {}".format(ex))
+            try:
+                self._deferred_load()
+            except Exception:
+                pass
+
+    def _deferred_load(self):
+        """Dựng toàn bộ danh sách lệnh sau khi cửa sổ đã hiện.
+        TUYỆT ĐỐI không gọi Revit API ở đây (lời gọi API ngoài API context làm
+        bung Revit); chỉ đọc file, reflection enum và dựng object Python."""
+        if self._loaded:
+            return
+        t = time.time()
+        doc_count = 0
+        try:
+            ks_file = self._api_data.get("ks_file")
+            try:
+                items = load_command_items(ks_file, self._api_data.get("postable"))
+            except Exception as ex:
+                log_error(u"load_command_items: {}\n{}".format(ex, traceback.format_exc()))
+                items = []
+            t_tools = time.time()
+            try:
+                doc_items = build_document_items(self._api_data)
+                doc_count = len(doc_items)
+                items.extend(doc_items)
+            except Exception as ex:
+                log_error(u"build_document_items: {}\n{}".format(ex, traceback.format_exc()))
+            self.all_items = items
+            self.items_by_key = {it.UniqueKey: it for it in items}
+            self._recent_rank = {k: i for i, k in enumerate(self.recent_list)}
+            self._loaded = True
+            t_build = time.time()
+            try:
+                if self.IsLoaded:
+                    self.apply_filter()
+            except Exception as ex:
+                log_error(u"apply_filter after load: {}".format(ex))
+            try:
+                log_perf(u"loaded items={} doc={} tools={:.0f}ms docs={:.0f}ms total={:.0f}ms".format(
+                    len(items), doc_count,
+                    (t_tools - t) * 1000.0,
+                    (t_build - t_tools) * 1000.0,
+                    (time.time() - self._t0) * 1000.0))
+            except Exception:
+                pass
+        except Exception as ex:
+            log_error(u"_deferred_load: {}\n{}".format(ex, traceback.format_exc()))
+            self._loaded = True
 
     def update_results(self, items):
         """Cập nhật danh sách và tự động chọn dòng DƯỚI CÙNG (cái mới nhất / ưu tiên nhất)."""
@@ -1137,7 +1245,29 @@ def main():
     if not xaml_file or not os.path.exists(xaml_file):
         xaml_file = os.path.join(os.path.dirname(__file__), 'ui.xaml')
 
-    palette = CommandPaletteWindow(xaml_file, uiapp)
+    # Đọc dữ liệu cần Revit API NGAY trong API context (trước khi mở cửa sổ).
+    # Giữ thật nhẹ: chỉ lấy chuỗi + tham chiếu, chưa chuẩn hoá/dựng item.
+    t0 = time.time()
+    api_data = {"t0": t0, "ks_file": None, "views": [], "sheets": [], "families": []}
+    try:
+        api_data["ks_file"] = find_keyboard_shortcuts_file(uiapp)
+    except Exception as ex:
+        log_error(u"find shortcuts: {}".format(ex))
+    try:
+        from Autodesk.Revit.UI import PostableCommand
+        api_data["postable"] = [(str(e), e) for e in System.Enum.GetValues(PostableCommand)]
+    except Exception as ex:
+        log_error(u"postable enum: {}".format(ex))
+    try:
+        api_data.update(collect_document_raw(uiapp))
+    except Exception as ex:
+        log_error(u"collect_document_raw: {}\n{}".format(ex, traceback.format_exc()))
+    log_perf(u"api_collect={:.0f}ms views={} sheets={} families={} truncated={}".format(
+        (time.time() - t0) * 1000.0,
+        len(api_data.get("views", [])), len(api_data.get("sheets", [])),
+        len(api_data.get("families", [])), api_data.get("truncated")))
+
+    palette = CommandPaletteWindow(xaml_file, uiapp, api_data)
     palette.show_dialog()
 
     if palette.selected_item:
