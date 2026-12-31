@@ -24,7 +24,7 @@
         <DockPanel Grid.Row="0" Margin="0,0,0,8">
             <TextBlock Text="Source file:" VerticalAlignment="Center" Width="150"/>
             <Button x:Name="btnBrowse" DockPanel.Dock="Right" Content="Browse..."/>
-            <TextBox x:Name="txtSource" IsReadOnly="True" VerticalContentAlignment="Center"/>
+            <ComboBox x:Name="cmbSource" VerticalContentAlignment="Center"/>
         </DockPanel>
         <DockPanel Grid.Row="1" Margin="0,0,0,8">
             <TextBlock Text="Destination file:" VerticalAlignment="Center" Width="150"/>

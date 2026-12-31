@@ -419,84 +419,154 @@ class CopySheetsWindow(forms.WPFWindow):
     def __init__(self):
         forms.WPFWindow.__init__(self, XAML)
         self.src_doc = None
-        self.src_path = None
-        self.borrowed_src = False
+        self.owned_docs = []      # docs opened by this tool (closed on exit)
+        self.all_docs = []
         self.sheets = {}          # int id -> ViewSheet
         self.sheet_checks = []    # list of (int id, CheckBox)
-        self.docs = []
         self.dest_levels = []
         self.level_rows = []      # list of (src_level_id, ComboBox)
-        self._level_defaults = {}
+        self._updating = False
 
         self.btnBrowse.Click += self.on_browse
         self.btnCopy.Click += self.on_copy
         self.btnCancel.Click += self.on_close_click
         self.btnAll.Click += self.on_all
         self.btnNone.Click += self.on_none
+        self.cmbSource.SelectionChanged += self.on_source_changed
         self.cmbDest.SelectionChanged += self.on_dest_changed
         self.chkParents.Checked += self.on_parents_changed
         self.chkParents.Unchecked += self.on_parents_changed
         self.Closed += self.on_closed
 
         self.refresh_docs()
+        if self.src_doc is not None:
+            self.refresh_sheets()
 
     # ---------- docs ----------
-    def refresh_docs(self):
-        self.cmbDest.Items.Clear()
-        self.docs = []
-        active = revit.doc
+    def all_open_docs(self):
+        docs = []
         for d in app.Documents:
             try:
                 if d.IsFamilyDocument:
                     continue
-                if self.src_doc is not None and d.Equals(self.src_doc):
-                    continue
-                self.docs.append(d)
+                docs.append(d)
             except Exception:
                 pass
-        # active first
-        self.docs.sort(key=lambda d: 0 if d.Equals(active) else 1)
-        for d in self.docs:
-            self.cmbDest.Items.Add(u"{}   ({})".format(d.Title, d.PathName))
-        if self.docs:
-            self.cmbDest.SelectedIndex = 0
+        return docs
+
+    def doc_label(self, d):
+        try:
+            return u"{}   ({})".format(d.Title, d.PathName)
+        except Exception:
+            return u""
+
+    def refresh_docs(self):
+        prev = self._updating
+        self._updating = True
+        try:
+            self.all_docs = self.all_open_docs()
+            # --- source combo ---
+            self.cmbSource.Items.Clear()
+            sel = -1
+            for i, d in enumerate(self.all_docs):
+                self.cmbSource.Items.Add(self.doc_label(d))
+                if self.src_doc is not None and d.Equals(self.src_doc):
+                    sel = i
+            if sel < 0 and self.all_docs:
+                # default source = first open doc (usually the active one)
+                sel = 0
+                self.src_doc = self.all_docs[0]
+            if sel >= 0:
+                self.cmbSource.SelectedIndex = sel
+            # --- destination combo (exclude source) ---
+            self.cmbDest.Items.Clear()
+            active = revit.doc
+            dests = [d for d in self.all_docs
+                     if self.src_doc is None or not d.Equals(self.src_doc)]
+            dests.sort(key=lambda d: 0 if d.Equals(active) else 1)
+            for d in dests:
+                self.cmbDest.Items.Add(self.doc_label(d))
+            if dests:
+                self.cmbDest.SelectedIndex = 0
+        finally:
+            self._updating = prev
+
+    def source_doc(self):
+        idx = self.cmbSource.SelectedIndex
+        if idx < 0 or idx >= len(self.all_docs):
+            return None
+        return self.all_docs[idx]
 
     def dest_doc(self):
         idx = self.cmbDest.SelectedIndex
-        if idx < 0 or idx >= len(self.docs):
+        if idx < 0 or idx >= len(self.all_docs):
             return None
-        return self.docs[idx]
+        src = self.src_doc
+        # rebuild filtered list the same way as refresh_docs
+        active = revit.doc
+        dests = [d for d in self.all_docs
+                 if src is None or not d.Equals(src)]
+        dests.sort(key=lambda d: 0 if d.Equals(active) else 1)
+        if idx >= len(dests):
+            return None
+        return dests[idx]
 
-    # ---------- source ----------
+    def on_source_changed(self, sender, args):
+        if self._updating:
+            return
+        d = self.source_doc()
+        if d is None:
+            return
+        if self.src_doc is not None and d.Equals(self.src_doc):
+            return
+        self.set_source_doc(d)
+
+    def set_source_doc(self, d):
+        self.close_owned_docs(keep=d)
+        self.src_doc = d
+        self.refresh_docs()
+        self.refresh_sheets()
+
     def on_browse(self, sender, args):
         path = forms.pick_file(file_ext='rvt')
         if not path:
             return
-        self.load_source(path)
-
-    def load_source(self, path):
-        active = revit.doc
-        if active.PathName and os.path.normcase(os.path.normpath(path)) == \
-                os.path.normcase(os.path.normpath(active.PathName)):
-            self.src_doc = active
-            self.borrowed_src = True
-        else:
+        norm = os.path.normcase(os.path.normpath(path))
+        target = None
+        for d in self.all_open_docs():
+            try:
+                if d.PathName and os.path.normcase(os.path.normpath(d.PathName)) == norm:
+                    target = d
+                    break
+            except Exception:
+                pass
+        if target is None:
             opts = OpenOptions()
             try:
                 opts.DetachFromCentralOption = DetachFromCentralOption.DetachAndDiscardWorksets
             except Exception:
                 pass
             try:
-                self.src_doc = app.OpenDocumentFile(path, opts)
+                target = app.OpenDocumentFile(path, opts)
             except Exception as ex:
                 forms.alert(u"Không mở được file nguồn:\n{}".format(ex))
                 return
-            self.borrowed_src = False
-        self.src_path = path
-        self.txtSource.Text = path
-        self.refresh_docs()
-        self.refresh_sheets()
+            self.owned_docs.append(target)
+        self.set_source_doc(target)
 
+    def close_owned_docs(self, keep=None):
+        rest = []
+        for d in self.owned_docs:
+            if keep is not None and d.Equals(keep):
+                rest.append(d)
+                continue
+            try:
+                d.Close(False)
+            except Exception:
+                pass
+        self.owned_docs = rest
+
+    # ---------- source sheets ----------
     def refresh_sheets(self):
         self.spSheets.Children.Clear()
         self.sheet_checks = []
@@ -571,7 +641,6 @@ class CopySheetsWindow(forms.WPFWindow):
         return None
 
     def refresh_levels(self):
-        # remember previous choices by src level name -> dest label
         prev = {}
         for sid, cmb in self.level_rows:
             try:
@@ -585,7 +654,10 @@ class CopySheetsWindow(forms.WPFWindow):
         self.level_rows = []
         self.txtStatus.Text = u""
 
-        if self.src_doc is None or not self.dest_levels:
+        if self.src_doc is None:
+            return
+        self.refresh_dest_levels()
+        if not self.dest_levels:
             return
         checked = self.selected_sheets()
         if not checked:
@@ -634,8 +706,9 @@ class CopySheetsWindow(forms.WPFWindow):
             self.level_rows.append((lvl.Id.IntegerValue, cmb))
 
     def on_dest_changed(self, sender, args):
+        if self._updating:
+            return
         if self.src_doc is not None:
-            self.refresh_dest_levels()
             self.refresh_levels()
 
     def collect_level_map(self):
@@ -655,7 +728,10 @@ class CopySheetsWindow(forms.WPFWindow):
             return
         dst = self.dest_doc()
         if dst is None:
-            forms.alert(u"Chưa chọn file đích.")
+            forms.alert(u"Chưa chọn file đích (cần ít nhất 2 file đang mở, hoặc Browse file nguồn).")
+            return
+        if dst.Equals(self.src_doc):
+            forms.alert(u"File đích phải khác file nguồn.")
             return
         sheets = self.selected_sheets()
         if not sheets:
@@ -684,23 +760,14 @@ class CopySheetsWindow(forms.WPFWindow):
                 msg += u"\n... và {} cảnh báo nữa".format(len(warnings) - 25)
         forms.alert(msg, title=u"Copy Sheets", warn_icon=bool(warnings))
         if counts.get('sheets', 0) > 0:
-            self.close_source()
             self.Close()
 
     # ---------- cleanup ----------
-    def close_source(self):
-        if self.src_doc is not None and not self.borrowed_src:
-            try:
-                self.src_doc.Close(False)
-            except Exception:
-                pass
-        self.src_doc = None
-
     def on_close_click(self, sender, args):
         self.Close()
 
     def on_closed(self, sender, args):
-        self.close_source()
+        self.close_owned_docs()
 
 
 def main():
