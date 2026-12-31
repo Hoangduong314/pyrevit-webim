@@ -1,0 +1,61 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Copy Sheets" Height="680" Width="780"
+        WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Padding" Value="12,5"/>
+            <Setter Property="Margin" Value="4,0,0,0"/>
+            <Setter Property="MinWidth" Value="80"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="160"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="160"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+            <TextBlock Text="Source file:" VerticalAlignment="Center" Width="150"/>
+            <Button x:Name="btnBrowse" DockPanel.Dock="Right" Content="Browse..."/>
+            <TextBox x:Name="txtSource" IsReadOnly="True" VerticalContentAlignment="Center"/>
+        </DockPanel>
+        <DockPanel Grid.Row="1" Margin="0,0,0,8">
+            <TextBlock Text="Destination file:" VerticalAlignment="Center" Width="150"/>
+            <ComboBox x:Name="cmbDest" VerticalContentAlignment="Center"/>
+        </DockPanel>
+        <DockPanel Grid.Row="2" Margin="0,0,0,4">
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                <Button x:Name="btnAll" Content="All"/>
+                <Button x:Name="btnNone" Content="None"/>
+            </StackPanel>
+            <TextBlock Text="Sheets to copy:" VerticalAlignment="Center"/>
+        </DockPanel>
+        <Border Grid.Row="3" BorderBrush="#FFB0B0B0" BorderThickness="1" Margin="0,0,0,8">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="spSheets" Margin="6"/>
+            </ScrollViewer>
+        </Border>
+        <TextBlock Grid.Row="4" Text="Level mapping (source level → destination level, default = same name):"
+                   Margin="0,0,0,4"/>
+        <Border Grid.Row="5" BorderBrush="#FFB0B0B0" BorderThickness="1" Margin="0,0,0,8">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="spLevels" Margin="6"/>
+            </ScrollViewer>
+        </Border>
+        <CheckBox Grid.Row="6" x:Name="chkParents"
+                  Content="Giữ cả parent view của Callout (view chứa callout)"
+                  IsChecked="True" Margin="0,0,0,8"/>
+        <TextBlock Grid.Row="7" x:Name="txtStatus" Foreground="#FF666666" TextWrapping="Wrap" Margin="0,0,0,8"/>
+        <StackPanel Grid.Row="8" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button x:Name="btnCopy" Content="Copy Sheets" MinWidth="110"/>
+            <Button x:Name="btnCancel" Content="Close"/>
+        </StackPanel>
+    </Grid>
+</Window>

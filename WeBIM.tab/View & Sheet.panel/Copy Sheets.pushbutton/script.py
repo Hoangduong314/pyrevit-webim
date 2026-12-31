@@ -1,0 +1,712 @@
+# -*- coding: utf-8 -*-
+"""Copy sheets from a source Revit file into another open file, together with
+their views, view templates, view filters and callout parent views."""
+
+__title__ = "Copy Sheets"
+__doc__ = u"""Copy các Sheet từ một file Revit nguồn sang file đích đang mở.
+
+Kèm theo: View đặt trên Sheet, View Template, View Filter, Schedule,
+parent view của Callout (giữ cả variance view chứa callout).
+Có bảng đồng bộ Level giữa 2 file, mặc định ghép theo cùng tên."""
+
+import os
+import traceback
+import clr
+
+clr.AddReference('PresentationFramework')
+clr.AddReference('PresentationCore')
+clr.AddReference('WindowsBase')
+
+from System.Collections.Generic import List
+from System.Windows import Thickness
+from System.Windows.Controls import CheckBox, ComboBox, TextBlock, StackPanel, Orientation
+from Autodesk.Revit.DB import (
+    Transaction, ElementId, FilteredElementCollector, ViewSheet, Viewport, View,
+    ParameterFilterElement, CopyPasteOptions, ElementTransformUtils, Transform,
+    Level, ScheduleSheetInstance, BuiltInCategory, ViewType, ViewPlan,
+    FailureProcessingResult, IFailuresPreprocessor, DuplicateTypeAction,
+    IDuplicateTypeNamesHandler, XYZ, OpenOptions, DetachFromCentralOption
+)
+from pyrevit import revit, forms
+
+XAML = os.path.join(os.path.dirname(__file__), 'ui.xaml')
+app = __revit__.Application
+
+CREATE_NEW_LEVEL = u"<Tạo level mới cùng tên>"
+
+
+def elem_name(el):
+    try:
+        return el.Name
+    except Exception:
+        try:
+            return DB.Element.Name.GetValue(el)
+        except Exception:
+            return u""
+
+
+class TypeNameHandler(IDuplicateTypeNamesHandler):
+    def OnDuplicateTypeNamesFound(self, args):
+        return DuplicateTypeAction.UseDestinationTypes
+
+
+class FailPre(IFailuresPreprocessor):
+    def PreprocessFailures(self, failuresAccessor):
+        try:
+            failuresAccessor.DeleteAllWarnings()
+        except Exception:
+            pass
+        return FailureProcessingResult.Continue
+
+
+def collect_sheets(src):
+    sheets = list(FilteredElementCollector(src).OfClass(ViewSheet)
+                  .WhereElementIsNotElementType().ToElements())
+    sheets.sort(key=lambda s: s.SheetNumber or u"")
+    return sheets
+
+
+def get_viewports(src, sheet):
+    out = []
+    try:
+        vp_ids = list(sheet.GetAllViewports())
+    except Exception:
+        vp_ids = []
+    for vpid in vp_ids:
+        vp = src.GetElement(vpid)
+        if vp is None:
+            continue
+        v = src.GetElement(vp.ViewId)
+        out.append((vp, v))
+    return out
+
+
+def get_schedule_instances(src, sheet):
+    out = []
+    try:
+        col = FilteredElementCollector(src).OfClass(ScheduleSheetInstance)\
+            .WhereElementIsNotElementType()
+        for inst in col:
+            if inst.OwnerViewId == sheet.Id:
+                out.append(inst)
+    except Exception:
+        pass
+    return out
+
+
+def view_level(v):
+    try:
+        if isinstance(v, ViewPlan):
+            return v.GenLevel
+    except Exception:
+        pass
+    return None
+
+
+def build_closure(src, sheet_list, include_parents, warnings):
+    """Collect all elements needed to recreate the sheets in another doc."""
+    views = {}          # int id -> View
+    filters = {}        # int id -> ParameterFilterElement
+    sheet_views = {}    # int sheet id -> [int view id]
+    sheet_scheds = {}   # int sheet id -> [int schedule id]
+    queue = []
+
+    for sh in sheet_list:
+        vids = []
+        for vp, v in get_viewports(src, sh):
+            if v is None:
+                continue
+            if v.ViewType == ViewType.Legend:
+                warnings.append(u"Sheet {}: bỏ qua Legend view '{}' (Revit API không copy được Legend)"
+                                .format(sh.SheetNumber, elem_name(v)))
+                continue
+            queue.append(v)
+            vids.append(v.Id.IntegerValue)
+        sheet_views[sh.Id.IntegerValue] = vids
+        sids = []
+        for inst in get_schedule_instances(src, sh):
+            sch = src.GetElement(inst.ScheduleId)
+            if sch is not None:
+                queue.append(sch)
+                sids.append(sch.Id.IntegerValue)
+        sheet_scheds[sh.Id.IntegerValue] = sids
+
+    i = 0
+    while i < len(queue):
+        v = queue[i]
+        i += 1
+        vid = v.Id.IntegerValue
+        if vid in views:
+            continue
+        if v.ViewType == ViewType.Legend:
+            continue
+        views[vid] = v
+        # view template
+        try:
+            tid = v.ViewTemplateId
+            if tid is not None and tid != ElementId.InvalidElementId:
+                t = src.GetElement(tid)
+                if t is not None:
+                    queue.append(t)
+        except Exception:
+            pass
+        # callout parent view (giu ca parent view)
+        if include_parents and hasattr(v, 'GetCalloutParentId'):
+            try:
+                pid = v.GetCalloutParentId()
+                if pid is not None and pid != ElementId.InvalidElementId:
+                    pv = src.GetElement(pid)
+                    if pv is not None and pv.ViewType != ViewType.Legend:
+                        queue.append(pv)
+            except Exception:
+                pass
+        # view filters
+        try:
+            for fid in v.GetFilters():
+                f = src.GetElement(fid)
+                if f is not None:
+                    filters[fid.IntegerValue] = f
+        except Exception:
+            pass
+
+    return views, filters, sheet_views, sheet_scheds
+
+
+def used_levels(views):
+    lvls = {}
+    for v in views.values():
+        l = view_level(v)
+        if l is not None:
+            lvls[l.Id.IntegerValue] = l
+    return lvls
+
+
+def do_copy(src, dst, sheets, include_parents, level_map, warnings):
+    """level_map: {src_level_id_int: dest_level_id_int or 0 (create new by name)}"""
+    counts = {'sheets': 0, 'views': 0, 'templates': 0, 'filters': 0, 'schedules': 0}
+
+    views, filters, sheet_views, sheet_scheds = build_closure(
+        src, sheets, include_parents, warnings)
+    if not views and not sheets:
+        return counts
+
+    # Sheet number collision check
+    existing_numbers = set()
+    for s in FilteredElementCollector(dst).OfClass(ViewSheet).WhereElementIsNotElementType():
+        existing_numbers.add(s.SheetNumber)
+    sheets_ok = []
+    for sh in sheets:
+        if sh.SheetNumber in existing_numbers:
+            warnings.append(u"Sheet {} '{}' đã có số sheet này trong file đích -> bỏ qua"
+                            .format(sh.SheetNumber, elem_name(sh)))
+        else:
+            sheets_ok.append(sh)
+    if not sheets_ok:
+        return counts
+
+    # Build copy list: filters, templates, views, sheets
+    entries = []
+    for fid_int in filters:
+        entries.append(('filter', fid_int))
+
+    tmpl_ids = set()
+    for vid, v in views.items():
+        try:
+            tid = v.ViewTemplateId
+            if tid is not None and tid != ElementId.InvalidElementId and tid.IntegerValue in views:
+                tmpl_ids.add(tid.IntegerValue)
+        except Exception:
+            pass
+    for tid_int in tmpl_ids:
+        entries.append(('view', tid_int))
+    for vid in views:
+        if vid not in tmpl_ids:
+            entries.append(('view', vid))
+    for sh in sheets_ok:
+        entries.append(('sheet', sh.Id.IntegerValue))
+
+    ids = List[ElementId]()
+    for kind, sid in entries:
+        ids.Add(ElementId(sid))
+
+    opts = CopyPasteOptions()
+    opts.SetDuplicateTypeNamesHandler(TypeNameHandler())
+
+    # Level rename trick: Revit maps copied view levels by NAME across docs.
+    # If user maps a source level to a dest level with a DIFFERENT name,
+    # temporarily rename that dest level to the source name during the copy.
+    dest_levels_by_id = {}
+    for l in FilteredElementCollector(dst).OfClass(Level).WhereElementIsNotElementType():
+        dest_levels_by_id[l.Id.IntegerValue] = l
+    dest_names = set(l.Name for l in dest_levels_by_id.values())
+
+    renames = []   # (Level, old_name)
+    desired = {}   # dest level id -> (Level, src_name)
+    for slid, dlid in (level_map or {}).items():
+        if dlid not in dest_levels_by_id:
+            continue
+        src_lvl = src.GetElement(ElementId(slid))
+        if src_lvl is None:
+            continue
+        dl = dest_levels_by_id[dlid]
+        if dl.Name == src_lvl.Name:
+            continue
+        if src_lvl.Name in dest_names:
+            warnings.append(u"Level nguồn '{}' trùng tên một level khác trong file đích; dùng level cùng tên đó."
+                            .format(src_lvl.Name))
+            continue
+        if dlid in desired:
+            warnings.append(u"Level '{}' bị map cho nhiều level nguồn; chỉ áp dụng mapping đầu tiên."
+                            .format(dl.Name))
+            continue
+        desired[dlid] = (dl, src_lvl.Name)
+
+    t = Transaction(dst, "Copy Sheets")
+    fho = t.GetFailureHandlingOptions()
+    fho.SetFailuresPreprocessor(FailPre())
+    fho.SetClearAfterRollback(True)
+    t.SetFailureHandlingOptions(fho)
+
+    t.Start()
+    try:
+        for dlid, (dl, src_name) in desired.items():
+            old = dl.Name
+            dl.Name = src_name
+            renames.append((dl, old))
+
+        try:
+            copied = ElementTransformUtils.CopyElements(
+                src, ids, dst, Transform.Identity, opts)
+            copied_list = list(copied)
+            idmap = {}
+            for idx, newid in enumerate(copied_list):
+                if idx < len(entries):
+                    idmap[entries[idx][1]] = newid.IntegerValue
+
+            # --- post-process views: template + filters ---
+            for vid, v in views.items():
+                nid = idmap.get(vid)
+                if nid is None:
+                    warnings.append(u"Không copy được view '{}'".format(elem_name(v)))
+                    continue
+                nv = dst.GetElement(ElementId(nid))
+                if nv is None:
+                    continue
+                counts['views'] += 1
+                try:
+                    tid = v.ViewTemplateId
+                    if tid is not None and tid != ElementId.InvalidElementId:
+                        ntid = idmap.get(tid.IntegerValue)
+                        if ntid is not None:
+                            nv.ViewTemplateId = ElementId(ntid)
+                except Exception as ex:
+                    warnings.append(u"View '{}': không gán được template: {}".format(elem_name(v), ex))
+                try:
+                    src_f = [f.IntegerValue for f in v.GetFilters()]
+                    cur_f = [f.IntegerValue for f in nv.GetFilters()]
+                    wanted = []
+                    for sf in src_f:
+                        nf = idmap.get(sf)
+                        if nf is not None:
+                            wanted.append(nf)
+                    for cf in cur_f:
+                        if cf not in wanted:
+                            try:
+                                nv.RemoveFilter(ElementId(cf))
+                            except Exception:
+                                pass
+                    for wf in wanted:
+                        if wf not in cur_f:
+                            try:
+                                nv.AddFilter(ElementId(wf))
+                            except Exception as ex:
+                                warnings.append(u"View '{}': không gán được filter: {}"
+                                                .format(elem_name(v), ex))
+                except Exception:
+                    pass
+
+            counts['templates'] = len(tmpl_ids)
+            counts['filters'] = len(filters)
+
+            # --- post-process sheets: viewports + schedule instances ---
+            for sh in sheets_ok:
+                nsid = idmap.get(sh.Id.IntegerValue)
+                if nsid is None:
+                    warnings.append(u"Không copy được sheet {} '{}'".format(sh.SheetNumber, elem_name(sh)))
+                    continue
+                ns = dst.GetElement(ElementId(nsid))
+                if ns is None:
+                    continue
+                counts['sheets'] += 1
+
+                for vp, v in get_viewports(src, sh):
+                    if v is None:
+                        continue
+                    nvid = idmap.get(v.Id.IntegerValue)
+                    if nvid is None:
+                        if v.ViewType == ViewType.Legend:
+                            warnings.append(u"Sheet {}: Legend '{}' không copy được"
+                                            .format(sh.SheetNumber, elem_name(v)))
+                        continue
+                    try:
+                        nvp = Viewport.Create(dst, ns.Id, ElementId(nvid), vp.GetBoxCenter())
+                        if nvp is not None:
+                            try:
+                                nvp.Rotation = vp.Rotation
+                            except Exception:
+                                pass
+                            try:
+                                nvp.LabelOffset = vp.LabelOffset
+                            except Exception:
+                                pass
+                    except Exception as ex:
+                        warnings.append(u"Sheet {}: không đặt được viewport '{}': {}"
+                                        .format(sh.SheetNumber, elem_name(v), ex))
+
+                for inst in get_schedule_instances(src, sh):
+                    nsch = idmap.get(inst.ScheduleId.IntegerValue)
+                    if nsch is None:
+                        continue
+                    try:
+                        origin = None
+                        try:
+                            origin = inst.Origin
+                        except Exception:
+                            origin = getattr(inst, 'Point', None)
+                        if origin is None:
+                            origin = XYZ.Zero
+                        ScheduleSheetInstance.Create(dst, ns.Id, ElementId(nsch), origin)
+                        counts['schedules'] += 1
+                    except Exception as ex:
+                        warnings.append(u"Sheet {}: không đặt lại được schedule: {}"
+                                        .format(sh.SheetNumber, ex))
+
+                # Titleblock check
+                try:
+                    tbs_src = list(FilteredElementCollector(src, sh.Id)
+                                   .OfCategory(BuiltInCategory.OST_TitleBlocks)
+                                   .WhereElementIsNotElementType())
+                    tbs_dst = list(FilteredElementCollector(dst, ns.Id)
+                                   .OfCategory(BuiltInCategory.OST_TitleBlocks)
+                                   .WhereElementIsNotElementType())
+                    if tbs_src and not tbs_dst:
+                        warnings.append(u"Sheet {}: title block chưa có trong bản copy — cần đặt lại thủ công."
+                                        .format(sh.SheetNumber))
+                except Exception:
+                    pass
+        finally:
+            for dl, old in renames:
+                try:
+                    dl.Name = old
+                except Exception:
+                    pass
+
+        t.Commit()
+    except Exception:
+        tb = traceback.format_exc()
+        warnings.append(tb)
+        if t.HasStarted() and not t.HasEnded():
+            try:
+                t.RollBack()
+            except Exception:
+                pass
+        return counts
+
+    return counts
+
+
+class CopySheetsWindow(forms.WPFWindow):
+    def __init__(self):
+        forms.WPFWindow.__init__(self, XAML)
+        self.src_doc = None
+        self.src_path = None
+        self.borrowed_src = False
+        self.sheets = {}          # int id -> ViewSheet
+        self.sheet_checks = []    # list of (int id, CheckBox)
+        self.docs = []
+        self.dest_levels = []
+        self.level_rows = []      # list of (src_level_id, ComboBox)
+        self._level_defaults = {}
+
+        self.btnBrowse.Click += self.on_browse
+        self.btnCopy.Click += self.on_copy
+        self.btnCancel.Click += self.on_close_click
+        self.btnAll.Click += self.on_all
+        self.btnNone.Click += self.on_none
+        self.cmbDest.SelectionChanged += self.on_dest_changed
+        self.chkParents.Checked += self.on_parents_changed
+        self.chkParents.Unchecked += self.on_parents_changed
+        self.Closed += self.on_closed
+
+        self.refresh_docs()
+
+    # ---------- docs ----------
+    def refresh_docs(self):
+        self.cmbDest.Items.Clear()
+        self.docs = []
+        active = revit.doc
+        for d in app.Documents:
+            try:
+                if d.IsFamilyDocument:
+                    continue
+                if self.src_doc is not None and d.Equals(self.src_doc):
+                    continue
+                self.docs.append(d)
+            except Exception:
+                pass
+        # active first
+        self.docs.sort(key=lambda d: 0 if d.Equals(active) else 1)
+        for d in self.docs:
+            self.cmbDest.Items.Add(u"{}   ({})".format(d.Title, d.PathName))
+        if self.docs:
+            self.cmbDest.SelectedIndex = 0
+
+    def dest_doc(self):
+        idx = self.cmbDest.SelectedIndex
+        if idx < 0 or idx >= len(self.docs):
+            return None
+        return self.docs[idx]
+
+    # ---------- source ----------
+    def on_browse(self, sender, args):
+        path = forms.pick_file(file_ext='rvt')
+        if not path:
+            return
+        self.load_source(path)
+
+    def load_source(self, path):
+        active = revit.doc
+        if active.PathName and os.path.normcase(os.path.normpath(path)) == \
+                os.path.normcase(os.path.normpath(active.PathName)):
+            self.src_doc = active
+            self.borrowed_src = True
+        else:
+            opts = OpenOptions()
+            try:
+                opts.DetachFromCentralOption = DetachFromCentralOption.DetachAndDiscardWorksets
+            except Exception:
+                pass
+            try:
+                self.src_doc = app.OpenDocumentFile(path, opts)
+            except Exception as ex:
+                forms.alert(u"Không mở được file nguồn:\n{}".format(ex))
+                return
+            self.borrowed_src = False
+        self.src_path = path
+        self.txtSource.Text = path
+        self.refresh_docs()
+        self.refresh_sheets()
+
+    def refresh_sheets(self):
+        self.spSheets.Children.Clear()
+        self.sheet_checks = []
+        self.sheets = {}
+        if self.src_doc is None:
+            return
+        try:
+            sheets = collect_sheets(self.src_doc)
+        except Exception:
+            sheets = []
+        for sh in sheets:
+            sid = sh.Id.IntegerValue
+            self.sheets[sid] = sh
+            cb = CheckBox()
+            try:
+                vp_count = len(list(sh.GetAllViewports()))
+            except Exception:
+                vp_count = 0
+            cb.Content = u"{}  —  {}  [{} view]".format(sh.SheetNumber, elem_name(sh), vp_count)
+            cb.Tag = sid
+            cb.Margin = Thickness(0, 2, 0, 2)
+            cb.IsChecked = False
+            cb.Checked += self.on_sheet_toggle
+            cb.Unchecked += self.on_sheet_toggle
+            self.spSheets.Children.Add(cb)
+            self.sheet_checks.append((sid, cb))
+        self.refresh_levels()
+
+    def selected_sheets(self):
+        out = []
+        for sid, cb in self.sheet_checks:
+            if cb.IsChecked:
+                sh = self.sheets.get(sid)
+                if sh is not None:
+                    out.append(sh)
+        return out
+
+    def on_sheet_toggle(self, sender, args):
+        self.refresh_levels()
+
+    def on_all(self, sender, args):
+        for sid, cb in self.sheet_checks:
+            cb.IsChecked = True
+        self.refresh_levels()
+
+    def on_none(self, sender, args):
+        for sid, cb in self.sheet_checks:
+            cb.IsChecked = False
+        self.refresh_levels()
+
+    def on_parents_changed(self, sender, args):
+        self.refresh_levels()
+
+    # ---------- levels ----------
+    def refresh_dest_levels(self):
+        self.dest_levels = []
+        dst = self.dest_doc()
+        if dst is None:
+            return
+        try:
+            lvls = list(FilteredElementCollector(dst).OfClass(Level)
+                        .WhereElementIsNotElementType().ToElements())
+            lvls.sort(key=lambda l: l.Elevation)
+            self.dest_levels = lvls
+        except Exception:
+            self.dest_levels = []
+
+    def dest_level_index_by_name(self, name):
+        for i, l in enumerate(self.dest_levels):
+            if elem_name(l) == name:
+                return i
+        return None
+
+    def refresh_levels(self):
+        # remember previous choices by src level name -> dest label
+        prev = {}
+        for sid, cmb in self.level_rows:
+            try:
+                lvl = self.src_doc.GetElement(ElementId(sid)) if self.src_doc else None
+                if lvl is not None and cmb.SelectedIndex >= 0:
+                    prev[elem_name(lvl)] = cmb.SelectedIndex
+            except Exception:
+                pass
+
+        self.spLevels.Children.Clear()
+        self.level_rows = []
+        self.txtStatus.Text = u""
+
+        if self.src_doc is None or not self.dest_levels:
+            return
+        checked = self.selected_sheets()
+        if not checked:
+            return
+
+        warnings = []
+        include_parents = bool(self.chkParents.IsChecked)
+        try:
+            views, filters, _, _ = build_closure(self.src_doc, checked, include_parents, warnings)
+        except Exception:
+            return
+        lvls = used_levels(views)
+        if not lvls:
+            tb = TextBlock()
+            tb.Text = u"Không có view plan nào cần đồng bộ level."
+            self.spLevels.Children.Add(tb)
+            return
+
+        ordered = sorted(lvls.values(), key=lambda l: l.Elevation)
+        dest_names = set(elem_name(l) for l in self.dest_levels)
+        for lvl in ordered:
+            name = elem_name(lvl)
+            row = StackPanel()
+            row.Orientation = Orientation.Horizontal
+            row.Margin = Thickness(0, 2, 0, 2)
+            tb = TextBlock()
+            tb.Text = name
+            tb.Width = 240
+            row.Children.Add(tb)
+
+            cmb = ComboBox()
+            cmb.Width = 320
+            for dl in self.dest_levels:
+                cmb.Items.Add(elem_name(dl))
+            cmb.Items.Add(CREATE_NEW_LEVEL)
+
+            if name in prev:
+                cmb.SelectedIndex = prev[name]
+            elif name in dest_names:
+                cmb.SelectedIndex = self.dest_level_index_by_name(name)
+            else:
+                cmb.SelectedIndex = len(self.dest_levels)  # create new by name
+
+            row.Children.Add(cmb)
+            self.spLevels.Children.Add(row)
+            self.level_rows.append((lvl.Id.IntegerValue, cmb))
+
+    def on_dest_changed(self, sender, args):
+        if self.src_doc is not None:
+            self.refresh_dest_levels()
+            self.refresh_levels()
+
+    def collect_level_map(self):
+        lmap = {}
+        for sid, cmb in self.level_rows:
+            idx = cmb.SelectedIndex
+            if idx < 0 or idx >= len(self.dest_levels):
+                lmap[sid] = 0  # create new level with same name
+            else:
+                lmap[sid] = self.dest_levels[idx].Id.IntegerValue
+        return lmap
+
+    # ---------- copy ----------
+    def on_copy(self, sender, args):
+        if self.src_doc is None:
+            forms.alert(u"Chưa chọn file nguồn.")
+            return
+        dst = self.dest_doc()
+        if dst is None:
+            forms.alert(u"Chưa chọn file đích.")
+            return
+        sheets = self.selected_sheets()
+        if not sheets:
+            forms.alert(u"Chưa tick Sheet nào để copy.")
+            return
+        include_parents = bool(self.chkParents.IsChecked)
+        self.refresh_dest_levels()
+        lmap = self.collect_level_map()
+
+        warnings = []
+        try:
+            counts = do_copy(self.src_doc, dst, sheets, include_parents, lmap, warnings)
+        except Exception:
+            warnings.append(traceback.format_exc())
+            counts = {'sheets': 0, 'views': 0, 'templates': 0, 'filters': 0, 'schedules': 0}
+
+        msg = (u"Đã copy {} sheet, {} view ({} template), {} filter, {} schedule."
+               .format(counts.get('sheets', 0), counts.get('views', 0),
+                       counts.get('templates', 0), counts.get('filters', 0),
+                       counts.get('schedules', 0)))
+        if warnings:
+            shown = warnings[:25]
+            msg += u"\n\nCảnh báo ({}):\n".format(len(warnings)) + u"\n".join(
+                u"- " + w for w in shown)
+            if len(warnings) > 25:
+                msg += u"\n... và {} cảnh báo nữa".format(len(warnings) - 25)
+        forms.alert(msg, title=u"Copy Sheets", warn_icon=bool(warnings))
+        if counts.get('sheets', 0) > 0:
+            self.close_source()
+            self.Close()
+
+    # ---------- cleanup ----------
+    def close_source(self):
+        if self.src_doc is not None and not self.borrowed_src:
+            try:
+                self.src_doc.Close(False)
+            except Exception:
+                pass
+        self.src_doc = None
+
+    def on_close_click(self, sender, args):
+        self.Close()
+
+    def on_closed(self, sender, args):
+        self.close_source()
+
+
+def main():
+    win = CopySheetsWindow()
+    win.show_dialog()
+
+
+if __name__ == '__main__':
+    main()
