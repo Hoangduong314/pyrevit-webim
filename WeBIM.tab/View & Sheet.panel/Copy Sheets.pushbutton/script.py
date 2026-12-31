@@ -25,7 +25,7 @@ from Autodesk.Revit.DB import (
     ParameterFilterElement, CopyPasteOptions, ElementTransformUtils, Transform,
     Level, ScheduleSheetInstance, BuiltInCategory, ViewType, ViewPlan,
     FailureProcessingResult, IFailuresPreprocessor, DuplicateTypeAction,
-    IDuplicateTypeNamesHandler, XYZ, OpenOptions, DetachFromCentralOption
+    IDuplicateTypeNamesHandler, XYZ, OpenOptions, DetachFromCentralOption, Element
 )
 from pyrevit import revit, forms
 
@@ -40,7 +40,7 @@ def elem_name(el):
         return el.Name
     except Exception:
         try:
-            return DB.Element.Name.GetValue(el)
+            return Element.Name.GetValue(el)
         except Exception:
             return u""
 
