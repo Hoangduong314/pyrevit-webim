@@ -10,6 +10,7 @@ parent view của Callout (giữ cả variance view chứa callout).
 Có bảng đồng bộ Level giữa 2 file, mặc định ghép theo cùng tên."""
 
 import os
+import math
 import traceback
 import clr
 
@@ -25,7 +26,8 @@ from Autodesk.Revit.DB import (
     ParameterFilterElement, CopyPasteOptions, ElementTransformUtils, Transform,
     Level, ScheduleSheetInstance, BuiltInCategory, ViewType, ViewPlan,
     FailureProcessingResult, IFailuresPreprocessor, DuplicateTypeAction,
-    IDuplicateTypeNamesHandler, XYZ, OpenOptions, DetachFromCentralOption, Element
+    IDuplicateTypeNamesHandler, XYZ, OpenOptions, DetachFromCentralOption, Element,
+    FamilySymbol, Line, StorageType, BuiltInParameter
 )
 from pyrevit import revit, forms
 
@@ -39,10 +41,19 @@ def elem_name(el):
     try:
         return el.Name
     except Exception:
+        pass
+    try:
+        return Element.Name.GetValue(el)
+    except Exception:
+        pass
+    for bip in (BuiltInParameter.ALL_MODEL_TYPE_NAME, BuiltInParameter.SYMBOL_NAME_PARAM):
         try:
-            return Element.Name.GetValue(el)
+            p = el.get_Parameter(bip)
+            if p is not None:
+                return p.AsString()
         except Exception:
-            return u""
+            pass
+    return u""
 
 
 class TypeNameHandler(IDuplicateTypeNamesHandler):
@@ -181,6 +192,220 @@ def used_levels(views):
     return lvls
 
 
+def _element_key(el):
+    if isinstance(el, ViewSheet):
+        return ('sheet', el.SheetNumber)
+    if isinstance(el, ParameterFilterElement):
+        return ('filter', elem_name(el))
+    if isinstance(el, View):
+        try:
+            is_t = bool(el.IsTemplate)
+        except Exception:
+            is_t = False
+        try:
+            vt = int(el.ViewType)
+        except Exception:
+            vt = -1
+        return ('view', elem_name(el), vt, is_t)
+    return ('other', el.GetType().FullName, elem_name(el))
+
+
+def _match_copied(src, dst, entries, copied_ids, warnings):
+    """CopyElements tra ve danh sach id KHONG theo thu tu input -> ghep bang
+    khoa (loai + ten / so sheet), fallback ghep theo loai element."""
+    idmap = {}
+    waiting = {}
+    for kind, sid in entries:
+        se = src.GetElement(ElementId(sid))
+        if se is None:
+            continue
+        k = _element_key(se)
+        waiting.setdefault(k, []).append(sid)
+    unmatched = []
+    for nid in copied_ids:
+        ne = dst.GetElement(ElementId(nid))
+        if ne is None:
+            continue
+        k = _element_key(ne)
+        lst = waiting.get(k)
+        if lst:
+            idmap[lst.pop(0)] = nid
+        else:
+            unmatched.append((nid, ne))
+    if unmatched:
+        remaining = {}
+        for kind, sid in entries:
+            if sid in idmap:
+                continue
+            remaining.setdefault(kind, []).append(sid)
+        for nid, ne in unmatched:
+            if isinstance(ne, ViewSheet):
+                kind = 'sheet'
+            elif isinstance(ne, ParameterFilterElement):
+                kind = 'filter'
+            elif isinstance(ne, View):
+                kind = 'view'
+            else:
+                kind = 'other'
+            lst = remaining.get(kind)
+            if lst:
+                idmap[lst.pop(0)] = nid
+    for kind, sid in entries:
+        if sid not in idmap:
+            warnings.append(u"Không xác định được bản copy của {} id {}".format(kind, sid))
+    return idmap
+
+
+def _find_titleblock_type(src, dst, src_inst, opts, warnings):
+    try:
+        sym_id = src_inst.GetTypeId()
+    except Exception:
+        sym_id = None
+    if sym_id is None or sym_id == ElementId.InvalidElementId:
+        return ElementId.InvalidElementId
+    src_sym = src.GetElement(sym_id)
+    if src_sym is None:
+        return ElementId.InvalidElementId
+    sym_name = elem_name(src_sym)
+    fam_name = u""
+    try:
+        fam_name = src_sym.Family.Name
+    except Exception:
+        pass
+    try:
+        for s in FilteredElementCollector(dst).OfClass(FamilySymbol)\
+                .OfCategory(BuiltInCategory.OST_TitleBlocks):
+            fn = u""
+            try:
+                fn = s.Family.Name
+            except Exception:
+                pass
+            if elem_name(s) == sym_name and fn == fam_name:
+                return s.Id
+    except Exception:
+        pass
+    # not in destination -> copy the symbol
+    try:
+        ids = List[ElementId]()
+        ids.Add(sym_id)
+        res = list(ElementTransformUtils.CopyElements(src, ids, dst, Transform.Identity, opts))
+        if res:
+            return res[0]
+    except Exception as ex:
+        warnings.append(u"Không copy được title block type '{}': {}".format(sym_name, ex))
+    return ElementId.InvalidElementId
+
+
+def _match_titleblock(src, dst, sh, ns, stb):
+    dtb = None
+    try:
+        for t in FilteredElementCollector(dst, ns.Id)\
+                .OfCategory(BuiltInCategory.OST_TitleBlocks).WhereElementIsNotElementType():
+            dtb = t
+            break
+    except Exception:
+        pass
+    if dtb is None:
+        return
+    try:
+        st = stb.GetTransform()
+        dt = dtb.GetTransform()
+        ang_s = math.atan2(st.BasisX.Y, st.BasisX.X)
+        ang_d = math.atan2(dt.BasisX.Y, dt.BasisX.X)
+        delta = ang_s - ang_d
+    except Exception:
+        delta = 0.0
+    pt_s = None
+    try:
+        pt_s = stb.Location.Point
+    except Exception:
+        pass
+    if abs(delta) > 1e-6:
+        try:
+            p0 = dtb.Location.Point
+            axis = Line.CreateBound(p0, p0 + XYZ(0, 0, 1))
+            ElementTransformUtils.RotateElement(dst, dtb.Id, axis, delta)
+        except Exception:
+            pass
+    if pt_s is not None:
+        try:
+            cur = dtb.Location.Point
+            mv = XYZ(pt_s.X - cur.X, pt_s.Y - cur.Y, 0)
+            if mv.GetLength() > 1e-6:
+                ElementTransformUtils.MoveElement(dst, dtb.Id, mv)
+        except Exception:
+            pass
+
+
+def _copy_sheet(src, dst, sh, warnings, opts):
+    tb_insts = []
+    try:
+        tb_insts = list(FilteredElementCollector(src, sh.Id)
+                        .OfCategory(BuiltInCategory.OST_TitleBlocks)
+                        .WhereElementIsNotElementType().ToElements())
+    except Exception:
+        pass
+    tb_type_id = ElementId.InvalidElementId
+    if tb_insts:
+        tb_type_id = _find_titleblock_type(src, dst, tb_insts[0], opts, warnings)
+        if tb_type_id == ElementId.InvalidElementId:
+            warnings.append(u"Sheet {}: không tìm/copy được title block type trong file đích"
+                            .format(sh.SheetNumber))
+    ns = ViewSheet.Create(dst, tb_type_id)
+    if ns is None:
+        return None
+    try:
+        ns.SheetNumber = sh.SheetNumber
+    except Exception as ex:
+        warnings.append(u"Sheet {}: không đặt được số sheet: {}".format(sh.SheetNumber, ex))
+    try:
+        ns.Name = elem_name(sh)
+    except Exception:
+        try:
+            ns.Name = elem_name(sh) + u" (copy)"
+        except Exception:
+            pass
+    # copy ghi chu/truong du lieu cua sheet (best effort)
+    try:
+        for p in sh.Parameters:
+            try:
+                if p is None or p.Definition is None or p.IsReadOnly:
+                    continue
+                st = p.StorageType
+                if st not in (StorageType.String, StorageType.Integer, StorageType.Double):
+                    continue
+                dp = None
+                try:
+                    bid = p.Definition.BuiltInParameter
+                    if bid != BuiltInParameter.INVALID:
+                        dp = ns.get_Parameter(bid)
+                except Exception:
+                    dp = None
+                if dp is None:
+                    try:
+                        dp = ns.get_Parameter(p.Definition)
+                    except Exception:
+                        dp = None
+                if dp is None or dp.IsReadOnly or dp.StorageType != st:
+                    continue
+                if st == StorageType.String:
+                    dp.Set(p.AsString())
+                elif st == StorageType.Integer:
+                    dp.Set(p.AsInteger())
+                elif st == StorageType.Double:
+                    dp.Set(p.AsDouble())
+            except Exception:
+                pass
+    except Exception:
+        pass
+    if tb_insts:
+        try:
+            _match_titleblock(src, dst, sh, ns, tb_insts[0])
+        except Exception:
+            pass
+    return ns
+
+
 def do_copy(src, dst, sheets, include_parents, level_map, warnings):
     """level_map: {src_level_id_int: dest_level_id_int or 0 (create new by name)}"""
     counts = {'sheets': 0, 'views': 0, 'templates': 0, 'filters': 0, 'schedules': 0}
@@ -204,7 +429,8 @@ def do_copy(src, dst, sheets, include_parents, level_map, warnings):
     if not sheets_ok:
         return counts
 
-    # Build copy list: filters, templates, views, sheets
+    # Build copy list for CopyElements: filters, templates, views
+    # (sheets are created via ViewSheet.Create so title block comes along)
     entries = []
     for fid_int in filters:
         entries.append(('filter', fid_int))
@@ -222,8 +448,6 @@ def do_copy(src, dst, sheets, include_parents, level_map, warnings):
     for vid in views:
         if vid not in tmpl_ids:
             entries.append(('view', vid))
-    for sh in sheets_ok:
-        entries.append(('sheet', sh.Id.IntegerValue))
 
     ids = List[ElementId]()
     for kind, sid in entries:
@@ -233,15 +457,13 @@ def do_copy(src, dst, sheets, include_parents, level_map, warnings):
     opts.SetDuplicateTypeNamesHandler(TypeNameHandler())
 
     # Level rename trick: Revit maps copied view levels by NAME across docs.
-    # If user maps a source level to a dest level with a DIFFERENT name,
-    # temporarily rename that dest level to the source name during the copy.
     dest_levels_by_id = {}
     for l in FilteredElementCollector(dst).OfClass(Level).WhereElementIsNotElementType():
         dest_levels_by_id[l.Id.IntegerValue] = l
     dest_names = set(l.Name for l in dest_levels_by_id.values())
 
-    renames = []   # (Level, old_name)
-    desired = {}   # dest level id -> (Level, src_name)
+    renames = []
+    desired = {}
     for slid, dlid in (level_map or {}).items():
         if dlid not in dest_levels_by_id:
             continue
@@ -275,13 +497,11 @@ def do_copy(src, dst, sheets, include_parents, level_map, warnings):
             renames.append((dl, old))
 
         try:
-            copied = ElementTransformUtils.CopyElements(
-                src, ids, dst, Transform.Identity, opts)
-            copied_list = list(copied)
-            idmap = {}
-            for idx, newid in enumerate(copied_list):
-                if idx < len(entries):
-                    idmap[entries[idx][1]] = newid.IntegerValue
+            copied = []
+            if len(ids) > 0:
+                copied = list(ElementTransformUtils.CopyElements(
+                    src, ids, dst, Transform.Identity, opts))
+            idmap = _match_copied(src, dst, entries, [x.IntegerValue for x in copied], warnings)
 
             # --- post-process views: template + filters ---
             for vid, v in views.items():
@@ -298,9 +518,13 @@ def do_copy(src, dst, sheets, include_parents, level_map, warnings):
                     if tid is not None and tid != ElementId.InvalidElementId:
                         ntid = idmap.get(tid.IntegerValue)
                         if ntid is not None:
-                            nv.ViewTemplateId = ElementId(ntid)
-                except Exception as ex:
-                    warnings.append(u"View '{}': không gán được template: {}".format(elem_name(v), ex))
+                            try:
+                                nv.ViewTemplateId = ElementId(ntid)
+                            except Exception as ex:
+                                warnings.append(u"View '{}': không gán được template '{}': {}"
+                                                .format(elem_name(v), elem_name(src.GetElement(tid)), ex))
+                except Exception:
+                    pass
                 try:
                     src_f = [f.IntegerValue for f in v.GetFilters()]
                     cur_f = [f.IntegerValue for f in nv.GetFilters()]
@@ -328,13 +552,13 @@ def do_copy(src, dst, sheets, include_parents, level_map, warnings):
             counts['templates'] = len(tmpl_ids)
             counts['filters'] = len(filters)
 
-            # --- post-process sheets: viewports + schedule instances ---
+            # --- sheets: create new sheet with title block ---
             for sh in sheets_ok:
-                nsid = idmap.get(sh.Id.IntegerValue)
-                if nsid is None:
-                    warnings.append(u"Không copy được sheet {} '{}'".format(sh.SheetNumber, elem_name(sh)))
-                    continue
-                ns = dst.GetElement(ElementId(nsid))
+                ns = None
+                try:
+                    ns = _copy_sheet(src, dst, sh, warnings, opts)
+                except Exception as ex:
+                    warnings.append(u"Sheet {}: không tạo được sheet: {}".format(sh.SheetNumber, ex))
                 if ns is None:
                     continue
                 counts['sheets'] += 1
@@ -375,25 +599,15 @@ def do_copy(src, dst, sheets, include_parents, level_map, warnings):
                             origin = getattr(inst, 'Point', None)
                         if origin is None:
                             origin = XYZ.Zero
-                        ScheduleSheetInstance.Create(dst, ns.Id, ElementId(nsch), origin)
+                        nsi = ScheduleSheetInstance.Create(dst, ns.Id, ElementId(nsch), origin)
+                        try:
+                            nsi.Rotation = inst.Rotation
+                        except Exception:
+                            pass
                         counts['schedules'] += 1
                     except Exception as ex:
                         warnings.append(u"Sheet {}: không đặt lại được schedule: {}"
                                         .format(sh.SheetNumber, ex))
-
-                # Titleblock check
-                try:
-                    tbs_src = list(FilteredElementCollector(src, sh.Id)
-                                   .OfCategory(BuiltInCategory.OST_TitleBlocks)
-                                   .WhereElementIsNotElementType())
-                    tbs_dst = list(FilteredElementCollector(dst, ns.Id)
-                                   .OfCategory(BuiltInCategory.OST_TitleBlocks)
-                                   .WhereElementIsNotElementType())
-                    if tbs_src and not tbs_dst:
-                        warnings.append(u"Sheet {}: title block chưa có trong bản copy — cần đặt lại thủ công."
-                                        .format(sh.SheetNumber))
-                except Exception:
-                    pass
         finally:
             for dl, old in renames:
                 try:
